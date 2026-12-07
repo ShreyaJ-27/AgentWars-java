@@ -8,6 +8,8 @@ Verified on 2026-12-07 with the merged fork code and installed JDK 26 (sources c
 - `java -cp out Play --self-test` — 8 focused checks passed.
 - java -cp out AgentWarsTests 20: 117 simulator, strategy, protocol, viewer, belief, mixed-policy and pickup evaluation checks passed; 20 league games completed.
 - Final 100-game league: 66 wins, 8 draws, 26 losses across five policies; zero illegal actions, exceptions, timeouts, or unfinished games. Average 19.760 turns; decision p50 60.710 ms, p95 92.342 ms, max 121.377 ms; 95% Wilson win interval 56.3-74.5%.
+- Fresh layout-seed test (`java -cp out AgentWarsTests 100 8675309`): 63W/8D/29L; zero illegal actions, exceptions, timeouts, or unfinished matches. Average 19.130 turns; p50 63.266 ms, p95 92.570 ms, max 153.142 ms; 95% Wilson win interval 53.2-71.8%.
+- Fresh-seed policy breakdown (20 each): random 15W/1D/4L; mobility 15W/1D/4L; territory 9W/2D/9L; visible chaser 11W/3D/6L; pickup/bomb 13W/1D/6L. This shifts the weakest scripted matchup, showing sensitivity to opponent policy.
 - By policy (20 games each): random 15W/2D/3L; mobility 11W/1D/8L; territory 15W/1D/4L; visible chaser 17W/0D/3L; pickup/bomb 8W/4D/8L.
 - Earlier 500-game league run on the pre-regret-matching and pre-stronger-bomb-valuation variant: 314W/45D/141L; p50 61.125 ms, p95 97.270 ms, max 234.625 ms; zero illegal actions, exceptions, timeouts, or unfinished games. This is a prior strategy revision; final code has the separate 100-game test above.
 - Bomb scenarios cover forced placement, safe owner escape, rejecting opponent escape, countdowns, self-elimination, and simultaneous blast outcomes. The final 100-game run had 6 bomb placements and no bomb kills; bomb planning remains conservative.

@@ -11,7 +11,7 @@
 
 ## Test results
 
-See docs/TEST_RESULTS.md for the final 117-check run, five-policy opponent league, 500-game pre-equilibrium comparison, decision timings, and hosted matches recorded before this strategy update. Final 100-game result is 66W/8D/26L versus simple scripted baselines, not tournament teams.
+See docs/TEST_RESULTS.md for the default 100-game league, the fresh 8675309 layout-seed 100-game test, 117 checks, timing, and hosted-match limits. Fresh-seed result: 63W/8D/29L versus five scripted baselines, not tournament teams.
 
 ## Local practice commands
 

@@ -24,6 +24,7 @@ public final class AgentWarsTests {
 
     public static void main(String[] args) throws Exception {
         int games = args.length > 0 ? Integer.parseInt(args[0]) : 40;
+        long seed = args.length > 1 ? Long.parseLong(args[1]) : 20261207L;
         testDirectionsAndLegality();
         testSimultaneousMovementAndTrails();
         testPickupRules();
@@ -38,7 +39,7 @@ public final class AgentWarsTests {
         testMixedPolicy();
         testViewerPayloadContract();
         System.out.println("Unit/scenario checks passed: " + checks);
-        runSelfPlay(games);
+        runSelfPlay(games, seed);
     }
 
     private static void testDirectionsAndLegality() {
@@ -435,9 +436,9 @@ public final class AgentWarsTests {
         eq(baseline + 40, AgentStrategy.evaluateForTest(held, 0), "held bomb has explicit tactical resource value");
     }
 
-    private static void runSelfPlay(int games) {
+    private static void runSelfPlay(int games, long seed) {
         if (games < 1) throw new IllegalArgumentException("games must be positive");
-        Random maps = new Random(20261207L);
+        Random maps = new Random(seed);
         int wins = 0, losses = 0, draws = 0, illegal = 0, timeouts = 0, unfinished = 0, totalTurns = 0;
         int bombPlacements = 0, bombKills = 0, bombSelfDeaths = 0, bombDraws = 0;
         String[] policyNames = {"random", "mobility", "territory", "visible-chaser", "pickup-bomb"};
@@ -452,7 +453,7 @@ public final class AgentWarsTests {
             boolean[][] obstacles = symmetricObstacles(maps, candidateStart, opponentStart);
             List<int[]> obstacleList = new ArrayList<>();
             for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) if (obstacles[r][c]) obstacleList.add(new int[] {r, c});
-            String matchId = "selfplay-" + game;
+            String matchId = "selfplay-" + seed + "-" + game;
             int[] posA = candidatePlayer == 0 ? candidateStart : opponentStart;
             int[] posB = candidatePlayer == 1 ? candidateStart : opponentStart;
             StartInfo[] starts = new StartInfo[2];
@@ -461,7 +462,7 @@ public final class AgentWarsTests {
             BoardState[] memories = {new BoardState(starts[0]), new BoardState(starts[1])};
             AgentStrategy.MatchMemory candidateMemory = new AgentStrategy.MatchMemory(starts[candidatePlayer]);
             Sim.State state = new Sim.State(1, posA, posB, obstacles, 3 + maps.nextInt(10));
-            Random random = new Random(73000L + game);
+            Random random = new Random(seed ^ (73000L + 0x9E3779B97F4A7C15L * game));
             int policy = game % policyNames.length;
             int completed = 0;
             int gameTurns = 0;
@@ -518,7 +519,7 @@ public final class AgentWarsTests {
         long p50 = percentile(sorted, 0.50), p95 = percentile(sorted, 0.95), max = sorted.length == 0 ? 0 : sorted[sorted.length - 1];
         long exceptions = AgentStrategy.strategyExceptionCount() - exceptionsBefore;
         double[] overallCi = wilson(wins, games);
-        System.out.println("Self-play candidate vs opponent league: seed=20261207 games=" + games + " W=" + wins + " D=" + draws
+        System.out.println("Self-play candidate vs opponent league: seed=" + seed + " games=" + games + " W=" + wins + " D=" + draws
             + " L=" + losses + " illegal=" + illegal + " strategy_exceptions=" + exceptions + " timeout=" + timeouts
             + " unfinished=" + unfinished + " avg_turns=" + ms(totalTurns * 1_000_000L / games)
             + " bombs=" + bombPlacements + " bomb_kills=" + bombKills + " bomb_self=" + bombSelfDeaths + " bomb_draws=" + bombDraws
