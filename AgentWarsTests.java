@@ -335,7 +335,7 @@ public final class AgentWarsTests {
             List<?> events = (List<?>) state.get("events");
             check(events.get(0) instanceof Map<?, ?> event && event.containsKey("ts")
                 && event.containsKey("type") && event.containsKey("message"), "viewer battle log event shape");
-            check(events.size() >= 2 && ((Map<?, ?>) events.get(1)).get("message").toString().contains("selected Action.move(N)"),
+            check(events.size() >= 2 && ((Map<?, ?>) events.get(1)).get("message").toString().contains("selected MOVE N"),
                 "viewer battle log records each real agent decision");
             check(json.contains("viewer-fixture"), "viewer retains match metadata");
         } finally {

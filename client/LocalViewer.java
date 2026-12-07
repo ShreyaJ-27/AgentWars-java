@@ -11,7 +11,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -35,16 +35,17 @@ public final class LocalViewer {
     private final byte[] viewerHtmlBytes;
     private final CopyOnWriteArrayList<OutputStream> sseClients = new CopyOnWriteArrayList<>();
 
-    private String status = "IDLE";
+    private String status = "idle";
+    private String mode = "tournament";
     private String matchId = null;
     private String you = null;
     private int size = 9;
     private int maxStrikes = 3;
-    private int[] startPos = null;
+    private long turnTimeoutMs = 5000;
+    private int[] oppStart = null;
     private List<int[]> obstacles = new ArrayList<>();
-    private Map<String, Object> finalBoard = null;
     private Map<String, Object> endInfo = null;
-    private final List<Map<String, Object>> turns = new ArrayList<>();
+    private final List<Map<String, Object>> frames = new ArrayList<>();
     private final List<Map<String, Object>> events = new ArrayList<>();
 
     private LocalViewer(HttpServer server, ExecutorService executor, int port, byte[] viewerHtmlBytes) {
@@ -107,10 +108,19 @@ public final class LocalViewer {
         broadcast();
     }
 
+    public synchronized void setMode(String mode) {
+        this.mode = (mode != null && !mode.isBlank()) ? mode : "tournament";
+        broadcast();
+    }
+
     public synchronized void addEvent(String message) {
+        addEvent("info", message);
+    }
+
+    public synchronized void addEvent(String type, String message) {
         Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("ts", LocalDateTime.now().format(TIME_FMT));
-        entry.put("type", eventType(message));
+        entry.put("ts", LocalTime.now().format(TIME_FMT));
+        entry.put("type", type);
         entry.put("message", message);
         events.add(entry);
         if (events.size() > 200) {
@@ -120,17 +130,17 @@ public final class LocalViewer {
     }
 
     public synchronized void onMatchStart(StartInfo start) {
-        this.status = "RUNNING";
+        this.status = "running";
         this.matchId = start.matchId;
         this.you = start.you;
         this.size = start.size;
         this.maxStrikes = start.maxStrikes;
-        this.startPos = start.pos;
+        this.turnTimeoutMs = start.turnTimeoutMs;
+        this.oppStart = start.oppStart;
         this.obstacles = new ArrayList<>(start.obstacles);
-        this.finalBoard = null;
         this.endInfo = null;
-        this.turns.clear();
-        addEvent("Match started: " + start.matchId + " (Seat " + start.you + ")");
+        this.frames.clear();
+        addEvent("start", "Match started: " + start.matchId + " (Seat " + start.you + ")");
     }
 
     public synchronized void onTurn(TurnState turn, Action chosenAction) {
@@ -138,15 +148,21 @@ public final class LocalViewer {
         snap.put("t", turn.t);
         snap.put("pos", turn.pos);
         snap.put("opp", turn.opp);
-        snap.put("lastKnownOpp", turn.board.getLastKnownOpp());
-        // viewer.html consumes the memory-map field as `knownTrails`.
+        snap.put("oppLastSeen", turn.board.getLastKnownOpp());
+        snap.put("oppLastSeenTurn", turn.opp != null ? turn.t : 0);
+        snap.put("visibleTrails", turn.trails);
         snap.put("knownTrails", turn.board.getAllKnownTrails());
         snap.put("pickup", turn.pickup);
         snap.put("hasBomb", turn.hasBomb);
         snap.put("strikes", turn.strikes);
-        String action = chosenAction != null ? chosenAction.toString() : null;
-        snap.put("chosenAction", action);
+        snap.put("deadlineMs", turn.deadlineMs);
         snap.put("legalMoves", turn.board.legalMoves(turn.pos, turn.opp));
+        if (chosenAction != null) {
+            String label = "MOVE".equals(chosenAction.type)
+                ? "MOVE " + chosenAction.direction
+                : "BOMB cd=" + chosenAction.countdown;
+            snap.put("chosenAction", label);
+        }
 
         if (turn.placed != null) {
             Map<String, Object> p = new LinkedHashMap<>();
@@ -160,33 +176,26 @@ public final class LocalViewer {
             snap.put("placed", null);
         }
 
-        List<List<Boolean>> seenGrid = new ArrayList<>();
-        for (int r = 0; r < turn.board.size; r++) {
-            List<Boolean> row = new ArrayList<>();
-            for (int c = 0; c < turn.board.size; c++) {
-                row.add(turn.board.isSeen(r, c));
-            }
-            seenGrid.add(row);
-        }
-        snap.put("seen", seenGrid);
-
-        turns.add(snap);
-        addEvent("Turn " + turn.t + ": agent selected " + action);
+        frames.add(snap);
+        addEvent("action", "Turn " + turn.t + ": agent selected "
+            + (chosenAction == null ? "no action" : snap.get("chosenAction")));
         broadcast();
     }
 
     public synchronized void onMatchEnd(EndInfo end) {
         String outcome = end.isDraw() ? "DRAW" : (end.didWin(you) ? "WIN" : "LOSS");
-        this.status = "ENDED (" + outcome + ": " + end.reason + ")";
-        this.finalBoard = end.finalBoard;
-        this.endInfo = new LinkedHashMap<>();
-        this.endInfo.put("winner", end.winner);
-        this.endInfo.put("reason", end.reason);
-        this.endInfo.put("t", end.t);
-        this.endInfo.put("won", end.didWin(you));
-        this.endInfo.put("draw", end.isDraw());
-        this.endInfo.put("finalBoard", end.finalBoard);
-        addEvent("Match ended: " + outcome + " (" + end.reason + ") at turn " + end.t);
+        this.status = "finished";
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("matchId", matchId != null ? matchId : "");
+        info.put("winner", end.winner);
+        info.put("reason", end.reason);
+        info.put("t", end.t);
+        info.put("you", you);
+        info.put("won", end.didWin(you));
+        info.put("draw", end.isDraw());
+        info.put("finalBoard", end.finalBoard);
+        this.endInfo = info;
+        addEvent("end", "Match ended: " + outcome + " (" + end.reason + ") at turn " + end.t);
     }
 
     public void stop() {
@@ -207,29 +216,18 @@ public final class LocalViewer {
     private synchronized String buildStateJson() {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("status", status);
+        state.put("mode", mode);
         state.put("matchId", matchId);
         state.put("you", you);
         state.put("size", size);
         state.put("maxStrikes", maxStrikes);
-        state.put("startPos", startPos);
+        state.put("turnTimeoutMs", turnTimeoutMs);
+        state.put("oppStart", oppStart);
         state.put("obstacles", obstacles);
-        state.put("finalBoard", finalBoard);
-        // Keep the wire keys aligned with viewer.html's playback model.
-        state.put("frames", turns);
+        state.put("frames", frames);
         state.put("endInfo", endInfo);
         state.put("events", events);
         return Json.stringify(state);
-    }
-
-    private static String eventType(String message) {
-        String lower = message.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("started")) return "MATCH";
-        if (lower.contains("ended") || lower.contains("complete")) return "RESULT";
-        if (lower.contains("error") || lower.contains("disconnect")) return "ERROR";
-        if (lower.contains("waiting") || lower.contains("lobby")) return "LOBBY";
-        if (lower.contains("move") || lower.contains("fallback") || lower.contains("selected")
-                || lower.contains("bomb")) return "ACTION";
-        return "INFO";
     }
 
     private void broadcast() {
@@ -312,6 +310,10 @@ public final class LocalViewer {
             Path p = Path.of("client", "viewer.html");
             if (Files.exists(p)) {
                 return Files.readAllBytes(p);
+            }
+            Path parentFallback = Path.of("..", "client", "viewer.html");
+            if (Files.exists(parentFallback)) {
+                return Files.readAllBytes(parentFallback);
             }
         } catch (IOException ignored) {}
         return "<html><body><h1>viewer.html not found</h1></body></html>".getBytes(StandardCharsets.UTF_8);
