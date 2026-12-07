@@ -440,6 +440,12 @@ public final class AgentWarsTests {
         Sim.State corner = state(1, new int[] {0, 0}, new int[] {8, 8}, 13);
         check(AgentStrategy.futureMobilityForTest(center, 0) > AgentStrategy.futureMobilityForTest(corner, 0),
             "future-exit heuristic prefers open interior over corner confinement");
+        boolean[][] corridorWalls = new boolean[9][9];
+        for (boolean[] row : corridorWalls) Arrays.fill(row, true);
+        for (int c = 4; c <= 7; c++) corridorWalls[4][c] = false;
+        Sim.State corridor = new Sim.State(1, new int[] {4, 4}, new int[] {0, 0}, corridorWalls, 13);
+        check(AgentStrategy.twoStepExitsForTest(center, 0) > AgentStrategy.twoStepExitsForTest(corridor, 0),
+            "two-move escape search detects a forward corridor trap");
     }
 
     private static void runSelfPlay(int games, long seed, int onlyPolicy) {

@@ -9,6 +9,7 @@ import java.util.List;
 public final class AgentStrategy {
     private static final int MAX_BELIEF_SCENARIOS = 12;
     private static final int BOMB_RESOURCE_VALUE = 40;
+    private static final int[][] MOVE_DELTA = {{-1,0},{-1,1},{0,1},{1,1},{1,0},{1,-1},{0,-1},{-1,-1}};
     private static long strategyExceptions;
 
     private AgentStrategy() {}
@@ -628,10 +629,12 @@ public final class AgentStrategy {
         int myMoves = s.legalMoves(ourPlayer).size(), theirMoves = s.legalMoves(other).size();
         int territory = territory(s, ourPlayer);
         int myFuture = futureMobility(s, ourPlayer), theirFuture = futureMobility(s, other);
+        int myTwoStep = twoStepExits(s, ourPlayer), theirTwoStep = twoStepExits(s, other);
         // Strongly prefer cells with several exits on the next move; raw flood-fill
         // otherwise overvalues edge corridors that look large but end in a trap.
         int value = 8 * (mine - theirs) + 5 * (myMoves - theirMoves) + 2 * territory
-            + 10 * (myFuture - theirFuture);
+            + 10 * (myFuture - theirFuture) + 10 * (myTwoStep - theirTwoStep)
+            - 16 * Math.max(0, 4 - myTwoStep) + 16 * Math.max(0, 4 - theirTwoStep);
         value += BOMB_RESOURCE_VALUE * ((s.hasBomb[ourPlayer] ? 1 : 0) - (s.hasBomb[other] ? 1 : 0));
         if (s.pickupAvailable && !s.hasBomb[ourPlayer]) {
             int mineToPickup = pickupDistance(s, ourPlayer), theirsToPickup = pickupDistance(s, other);
@@ -668,6 +671,30 @@ public final class AgentStrategy {
     }
 
     static int futureMobilityForTest(Sim.State s, int player) { return futureMobility(s, player); }
+
+    /** Best number of exits remaining after two own moves, with both vacated cells treated as trails. */
+    private static int twoStepExits(Sim.State s, int player) {
+        int r0 = s.pos[player][0], c0 = s.pos[player][1], other = 1 - player, best = 0;
+        int ro = s.pos[other][0], co = s.pos[other][1];
+        for (int a = 0; a < 8; a++) {
+            int r1 = r0 + MOVE_DELTA[a][0], c1 = c0 + MOVE_DELTA[a][1];
+            if (s.blocked(r1,c1) || (r1 == ro && c1 == co)) continue;
+            for (int b = 0; b < 8; b++) {
+                int r2 = r1 + MOVE_DELTA[b][0], c2 = c1 + MOVE_DELTA[b][1];
+                if (s.blocked(r2,c2) || (r2 == r0 && c2 == c0) || (r2 == ro && c2 == co)) continue;
+                int exits = 0;
+                for (int c = 0; c < 8; c++) {
+                    int r3 = r2 + MOVE_DELTA[c][0], c3 = c2 + MOVE_DELTA[c][1];
+                    if (!s.blocked(r3,c3) && !(r3 == r0 && c3 == c0) && !(r3 == r1 && c3 == c1)
+                            && !(r3 == ro && c3 == co)) exits++;
+                }
+                best = Math.max(best, exits);
+            }
+        }
+        return best;
+    }
+
+    static int twoStepExitsForTest(Sim.State s, int player) { return twoStepExits(s, player); }
 
     /** Shortest currently traversable route to the center pickup; unknown cells are not involved in Sim states. */
     private static int pickupDistance(Sim.State s, int player) {
