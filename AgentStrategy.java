@@ -17,6 +17,7 @@ public final class AgentStrategy {
 
     public static final class MatchMemory {
         final long turnTimeoutMs;
+        final long matchSeed;
         final boolean[][] belief = new boolean[9][9];
         int lastUpdateTurn;
         int lastObservedTurn;
@@ -25,6 +26,7 @@ public final class AgentStrategy {
 
         public MatchMemory(StartInfo start) {
             turnTimeoutMs = start.turnTimeoutMs;
+            matchSeed = start.matchId == null ? 0L : start.matchId.hashCode() * 0x9E3779B97F4A7C15L;
             if (start.oppStart != null) {
                 lastSeenRow = start.oppStart[0]; lastSeenCol = start.oppStart[1];
                 belief[lastSeenRow][lastSeenCol] = true;
@@ -96,11 +98,42 @@ public final class AgentStrategy {
     }
 
     public static Action chooseAction(TurnState state, MatchMemory memory) {
-        return chooseAction(state, memory, -1L);
+        return chooseDecision(state, memory).action;
     }
 
     /** Test hook: a nonnegative override caps the optional search cutoff in milliseconds. */
     static Action chooseAction(TurnState state, MatchMemory memory, long budgetOverrideMs) {
+        return chooseDecision(state, memory, budgetOverrideMs).action;
+    }
+
+    public static final class Decision {
+        public final Action action;
+        public final java.util.Map<String, Integer> candidateScores;
+        public final int completedDepth;
+        public final int beliefCount;
+        public final double beliefConfidence;
+        public final boolean fallback;
+        public final String reason;
+        public final double elapsedMs;
+
+        Decision(Action action, java.util.Map<String, Integer> scores, int depth, int beliefCount,
+                double beliefConfidence, boolean fallback, String reason, long elapsedNanos) {
+            this.action = action;
+            this.candidateScores = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(scores));
+            this.completedDepth = depth;
+            this.beliefCount = beliefCount;
+            this.beliefConfidence = beliefConfidence;
+            this.fallback = fallback;
+            this.reason = reason;
+            this.elapsedMs = elapsedNanos / 1_000_000.0;
+        }
+    }
+
+    public static Decision chooseDecision(TurnState state, MatchMemory memory) {
+        return chooseDecision(state, memory, -1L);
+    }
+
+    private static Decision chooseDecision(TurnState state, MatchMemory memory, long budgetOverrideMs) {
         Action fallback = legalFallback(state);
         if (fallback == null) throw new IllegalStateException("No legal move exists; the server should have ended the match");
         long startNs = System.nanoTime();
@@ -114,40 +147,61 @@ public final class AgentStrategy {
             if (memory != null) memory.update(state);
             Action tacticalBomb = BombTactics.forcedKill(state,
                 Math.min(softDeadline, System.nanoTime() + 15_000_000L));
-            if (tacticalBomb != null) return tacticalBomb;
+            if (tacticalBomb != null) return makeDecision(tacticalBomb, java.util.Map.of(), 0, memory,
+                false, "forced_kill", startNs);
             List<int[]> hypotheses = memory == null ? new ArrayList<>() : memory.positions();
             if (state.opp != null) hypotheses = List.of(state.opp.clone());
-            if (hypotheses.isEmpty()) return Play.chooseAction(state);
+            if (hypotheses.isEmpty()) return makeDecision(Play.chooseAction(state), java.util.Map.of(), 0,
+                memory, true, "no_opponent_belief", startNs);
             double riskWeight = state.opp != null ? 0.60
                 : 0.60 + 0.35 * (1.0 - (memory == null ? 0.0 : memory.confidence()));
             List<String> legal = state.board.legalMoves(state.pos, state.opp);
-            SearchPass shallow = search(state, hypotheses, legal, softDeadline, false, riskWeight);
-            Action best = shallow.complete ? shallow.action : fallback;
-            if (!shallow.complete || System.nanoTime() >= softDeadline) return best;
+            long tieSeed = (memory == null ? 0L : memory.matchSeed) ^ (0xD1B54A32D192ED03L * state.t);
+            SearchPass shallow = search(state, hypotheses, legal, softDeadline, false, riskWeight, tieSeed);
+            if (!shallow.complete) return makeDecision(fallback, java.util.Map.of(), 0, memory,
+                true, "deadline_before_depth_1", startNs);
+            Action best = shallow.action;
+            if (System.nanoTime() >= softDeadline) return makeDecision(best, shallow.scores, 1, memory,
+                false, "maximin_depth_1", startNs);
 
             // Deepen by one complete simultaneous action pair. An interrupted iteration is discarded.
             long deepDeadline = Math.min(softDeadline, System.nanoTime() + 50_000_000L);
-            SearchPass deeper = search(state, hypotheses, legal, deepDeadline, true, riskWeight);
-            return deeper.complete ? deeper.action : best;
+            SearchPass deeper = search(state, hypotheses, legal, deepDeadline, true, riskWeight, tieSeed);
+            return deeper.complete
+                ? makeDecision(deeper.action, deeper.scores, 2, memory, false, "maximin_depth_2", startNs)
+                : makeDecision(best, shallow.scores, 1, memory, false, "last_completed_depth_1", startNs);
         } catch (RuntimeException ex) {
             synchronized (AgentStrategy.class) { strategyExceptions++; }
             System.err.println("[Agent] Search error; using legal fallback (" + ex.getClass().getSimpleName() + ")");
-            return fallback;
+            return makeDecision(fallback, java.util.Map.of(), 0, memory, true,
+                "strategy_exception_" + ex.getClass().getSimpleName(), startNs);
         }
+    }
+
+    private static Decision makeDecision(Action action, java.util.Map<String, Integer> scores, int depth,
+            MatchMemory memory, boolean fallback, String reason, long startNs) {
+        return new Decision(action, scores, depth, memory == null ? 0 : memory.positions().size(),
+            memory == null ? 0.0 : memory.confidence(), fallback, reason, System.nanoTime() - startNs);
     }
 
     private static final class SearchPass {
         final Action action;
         final boolean complete;
-        SearchPass(Action action, boolean complete) { this.action = action; this.complete = complete; }
+        final java.util.Map<String, Integer> scores;
+        SearchPass(Action action, boolean complete, java.util.Map<String, Integer> scores) {
+            this.action = action; this.complete = complete; this.scores = scores;
+        }
     }
 
     private static SearchPass search(TurnState observation, List<int[]> hypotheses, List<String> legal,
-            long deadline, boolean deepen, double riskWeight) {
+            long deadline, boolean deepen, double riskWeight, long tieSeed) {
         Action bestAction = legal.isEmpty() ? null : Action.move(legal.get(0));
         int bestValue = Integer.MIN_VALUE;
-        for (String direction : legal) {
-            if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false);
+        java.util.Map<String, Integer> scores = new java.util.LinkedHashMap<>();
+        List<String> ordered = new ArrayList<>(legal);
+        ordered.sort((a, b) -> Long.compareUnsigned(tieRank(tieSeed, a), tieRank(tieSeed, b)));
+        for (String direction : ordered) {
+            if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false, scores);
             int worst = Integer.MAX_VALUE;
             long total = 0;
             int samples = 0;
@@ -161,7 +215,7 @@ public final class AgentStrategy {
                         continue;
                     }
                     for (String reply : replies) {
-                        if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false);
+                        if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false, scores);
                         Sim.Step step;
                         try {
                             step = Sim.resolveTurn(root, Action.move(direction), Action.move(reply));
@@ -171,7 +225,7 @@ public final class AgentStrategy {
                         int value;
                         if (deepen && step.state.winner == Sim.ONGOING) {
                             Continuation continuation = continuation(step.state, 0, deadline);
-                            if (!continuation.complete) return new SearchPass(bestAction, false);
+                            if (!continuation.complete) return new SearchPass(bestAction, false, scores);
                             value = continuation.value;
                         } else {
                             value = evaluate(step.state, 0, deadline);
@@ -185,9 +239,17 @@ public final class AgentStrategy {
             if (samples == 0) continue;
             int mean = (int) (total / samples);
             int robust = (int) (riskWeight * worst + (1.0 - riskWeight) * mean);
+            scores.put(direction, robust);
             if (robust > bestValue) { bestValue = robust; bestAction = Action.move(direction); }
         }
-        return new SearchPass(bestAction, true);
+        return new SearchPass(bestAction, true, scores);
+    }
+
+    private static long tieRank(long seed, String direction) {
+        long z = seed ^ (0x9E3779B97F4A7C15L * direction.hashCode());
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
     }
 
     private static final class Continuation {

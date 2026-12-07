@@ -8,6 +8,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import client.LocalViewer;
 
 /** Dependency-free deterministic unit, protocol-shape and fogged self-play harness. */
 public final class AgentWarsTests {
@@ -28,6 +34,7 @@ public final class AgentWarsTests {
         testEndgameSolver();
         testProtocolAction();
         testAgentDecisions();
+        testViewerPayloadContract();
         System.out.println("Unit/scenario checks passed: " + checks);
         runSelfPlay(games);
     }
@@ -279,6 +286,61 @@ public final class AgentWarsTests {
         check(elapsed < DECISION_BUDGET_NS, "decision completes within conservative budget");
         Action interrupted = AgentStrategy.chooseAction(state, new AgentStrategy.MatchMemory(start), 0L);
         eq(board.legalMoves(state.pos, state.opp).get(0), interrupted.direction, "search interruption preserves legal fallback");
+        AgentStrategy.Decision decision = AgentStrategy.chooseDecision(state, new AgentStrategy.MatchMemory(start));
+        check(decision.completedDepth >= 1 && !decision.candidateScores.isEmpty(), "search exposes completed candidate scores");
+        eq(decision.action.direction, AgentStrategy.chooseDecision(state, new AgentStrategy.MatchMemory(start)).action.direction,
+            "same match and observation retain deterministic tie break");
+
+        StartInfo openStart = new StartInfo("state-open", "", "A", 9, new int[] {0, 0},
+            new int[] {8, 8}, List.of(), 1500, 3);
+        BoardState openBoard = new BoardState(openStart);
+        openBoard.syncTurn(openStart.pos, null, List.of(), null);
+        TurnState openState = new TurnState(1, openStart.pos, null, List.of(), false, false,
+            null, 0, 0, openBoard.copy());
+        AgentStrategy.Decision openDecision = AgentStrategy.chooseDecision(openState, new AgentStrategy.MatchMemory(openStart));
+        StartInfo blockedStart = new StartInfo("state-blocked", "", "A", 9, new int[] {0, 0},
+            new int[] {8, 8}, List.of(new int[] {0, 1}), 1500, 3);
+        BoardState blockedBoard = new BoardState(blockedStart);
+        blockedBoard.syncTurn(blockedStart.pos, null, List.of(), null);
+        TurnState blockedState = new TurnState(1, blockedStart.pos, null, List.of(), false, false,
+            null, 0, 0, blockedBoard.copy());
+        AgentStrategy.Decision blockedDecision = AgentStrategy.chooseDecision(blockedState,
+            new AgentStrategy.MatchMemory(blockedStart));
+        check(!openDecision.candidateScores.keySet().equals(blockedDecision.candidateScores.keySet()),
+            "obstacle change is re-evaluated and changes candidate set");
+    }
+
+    private static void testViewerPayloadContract() throws Exception {
+        int port;
+        try (ServerSocket socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
+        LocalViewer viewer = LocalViewer.start(port);
+        try {
+            StartInfo start = new StartInfo("viewer-fixture", "", "A", 9, new int[] {4, 3},
+                new int[] {4, 5}, List.of(new int[] {0, 0}), 1500, 3);
+            BoardState board = new BoardState(start);
+            board.syncTurn(start.pos, start.oppStart, List.of(new int[] {3, 3}), null);
+            TurnState turn = new TurnState(1, start.pos, start.oppStart, List.of(new int[] {3, 3}),
+                false, false, null, 0, 0, board.copy());
+            viewer.onMatchStart(start);
+            viewer.onTurn(turn, Action.move("N"));
+            String json = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/state")).GET().build(),
+                HttpResponse.BodyHandlers.ofString()).body();
+            Map<String, Object> state = Json.parseObject(json);
+            List<?> frames = (List<?>) state.get("frames");
+            Map<?, ?> frame = (Map<?, ?>) frames.get(0);
+            check(frame.containsKey("knownTrails"), "viewer frame exposes renderer's knownTrails field");
+            check(frame.containsKey("pos") && frame.containsKey("legalMoves") && frame.containsKey("chosenAction"),
+                "viewer frame contains board and decision fields");
+            List<?> events = (List<?>) state.get("events");
+            check(events.get(0) instanceof Map<?, ?> event && event.containsKey("ts")
+                && event.containsKey("type") && event.containsKey("message"), "viewer battle log event shape");
+            check(events.size() >= 2 && ((Map<?, ?>) events.get(1)).get("message").toString().contains("selected Action.move(N)"),
+                "viewer battle log records each real agent decision");
+            check(json.contains("viewer-fixture"), "viewer retains match metadata");
+        } finally {
+            viewer.stop();
+        }
     }
 
     private static void testBeliefTracking() {

@@ -11,7 +11,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalTime;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -45,7 +45,7 @@ public final class LocalViewer {
     private Map<String, Object> finalBoard = null;
     private Map<String, Object> endInfo = null;
     private final List<Map<String, Object>> turns = new ArrayList<>();
-    private final List<String> events = new ArrayList<>();
+    private final List<Map<String, Object>> events = new ArrayList<>();
 
     private LocalViewer(HttpServer server, ExecutorService executor, int port, byte[] viewerHtmlBytes) {
         this.server = server;
@@ -108,7 +108,10 @@ public final class LocalViewer {
     }
 
     public synchronized void addEvent(String message) {
-        String entry = "[" + LocalTime.now().format(TIME_FMT) + "] " + message;
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("ts", LocalDateTime.now().format(TIME_FMT));
+        entry.put("type", eventType(message));
+        entry.put("message", message);
         events.add(entry);
         if (events.size() > 200) {
             events.remove(0);
@@ -136,7 +139,8 @@ public final class LocalViewer {
         snap.put("pos", turn.pos);
         snap.put("opp", turn.opp);
         snap.put("lastKnownOpp", turn.board.getLastKnownOpp());
-        snap.put("trails", turn.board.getAllKnownTrails());
+        // viewer.html consumes the memory-map field as `knownTrails`.
+        snap.put("knownTrails", turn.board.getAllKnownTrails());
         snap.put("pickup", turn.pickup);
         snap.put("hasBomb", turn.hasBomb);
         snap.put("strikes", turn.strikes);
@@ -167,6 +171,7 @@ public final class LocalViewer {
         snap.put("seen", seenGrid);
 
         turns.add(snap);
+        addEvent("Turn " + turn.t + ": agent selected " + action);
         broadcast();
     }
 
@@ -214,6 +219,17 @@ public final class LocalViewer {
         state.put("endInfo", endInfo);
         state.put("events", events);
         return Json.stringify(state);
+    }
+
+    private static String eventType(String message) {
+        String lower = message.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("started")) return "MATCH";
+        if (lower.contains("ended") || lower.contains("complete")) return "RESULT";
+        if (lower.contains("error") || lower.contains("disconnect")) return "ERROR";
+        if (lower.contains("waiting") || lower.contains("lobby")) return "LOBBY";
+        if (lower.contains("move") || lower.contains("fallback") || lower.contains("selected")
+                || lower.contains("bomb")) return "ACTION";
+        return "INFO";
     }
 
     private void broadcast() {

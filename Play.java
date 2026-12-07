@@ -50,9 +50,10 @@ public final class Play {
                 public Object setupMatch(StartInfo start, Map<String, Object> tournamentState) {
                     Map<String, Object> state = new LinkedHashMap<>();
                     state.put("you", start.you);
+                    state.put("matchId", start.matchId);
                     state.put("turnTimeoutMs", start.turnTimeoutMs);
                     state.put("memory", new AgentStrategy.MatchMemory(start));
-                    if (diagnostics != null) diagnostics.matchStart(start.you, start.size, start.turnTimeoutMs);
+                    if (diagnostics != null) diagnostics.matchStart(start.matchId, start.you, start.size, start.turnTimeoutMs);
                     return state;
                 }
 
@@ -60,14 +61,30 @@ public final class Play {
                 public Action onTurn(TurnState state, Object matchState, Map<String, Object> tournamentState) {
                     long startNs = System.nanoTime();
                     Action action;
-                    if (matchState instanceof Map<?, ?> context
-                            && context.get("memory") instanceof AgentStrategy.MatchMemory memory) {
-                        action = AgentStrategy.chooseAction(state, memory);
+                    AgentStrategy.Decision decision = null;
+                    Map<?, ?> context = matchState instanceof Map<?, ?> map ? map : null;
+                    if (context != null && context.get("memory") instanceof AgentStrategy.MatchMemory memory) {
+                        decision = AgentStrategy.chooseDecision(state, memory);
+                        action = decision.action;
                     } else {
                         action = chooseAction(state);
                     }
-                    if (diagnostics != null) diagnostics.turn(state, action,
-                        System.nanoTime() - startNs, state.board.legalMoves(state.pos, state.opp).size());
+                    if (diagnostics != null && decision != null) {
+                        String matchId = String.valueOf(context.get("matchId"));
+                        diagnostics.turn(matchId, String.valueOf(context.get("you")), state, decision,
+                            state.board.legalMoves(state.pos, state.opp));
+                        System.err.println("[Decision] match=" + matchId + " turn=" + state.t + " pos="
+                            + java.util.Arrays.toString(state.pos) + " opponent="
+                            + (state.opp == null ? "hidden" : java.util.Arrays.toString(state.opp))
+                            + " legal=" + state.board.legalMoves(state.pos, state.opp)
+                            + " scores=" + decision.candidateScores + " depth=" + decision.completedDepth
+                            + " elapsedMs=" + String.format(java.util.Locale.ROOT, "%.3f", decision.elapsedMs)
+                            + " fallback=" + decision.fallback + " reason=" + decision.reason
+                            + " selected=" + action);
+                    } else if (diagnostics != null) {
+                        diagnostics.turn("unknown", "unknown", state, action, System.nanoTime() - startNs,
+                            state.board.legalMoves(state.pos, state.opp));
+                    }
                     return action;
                 }
 
@@ -85,7 +102,8 @@ public final class Play {
                     tournamentState.put("wins", wins);
                     tournamentState.put("draws", draws);
                     tournamentState.put("losses", losses);
-                    if (diagnostics != null) diagnostics.matchEnd(end.winner, end.reason, end.t);
+                    if (diagnostics != null) diagnostics.matchEnd(
+                        ms == null ? "unknown" : String.valueOf(ms.get("matchId")), you, end.winner, end.reason, end.t);
                     System.out.println("[Stats] played=" + played + " W=" + wins + " D=" + draws + " L=" + losses);
                 }
             }
