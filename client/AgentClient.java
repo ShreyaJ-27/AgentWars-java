@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -115,9 +116,12 @@ public final class AgentClient {
 
         LocalViewer viewer = LocalViewer.start(viewerPort);
         AtomicBoolean running = new AtomicBoolean(true);
+        AtomicBoolean holdViewerOnExit = new AtomicBoolean(false);
+        CountDownLatch exitLatch = new CountDownLatch(1);
 
         Thread shutdownHook = new Thread(() -> {
             running.set(false);
+            exitLatch.countDown();
             viewer.stop();
         }, "agent-shutdown");
         Runtime.getRuntime().addShutdownHook(shutdownHook);
@@ -271,6 +275,9 @@ public final class AgentClient {
                                 System.out.println("[Lobby] Done! played=" + played + " W=" + wins + " D=" + draws + " L=" + losses + " pts=" + points);
                                 viewer.setStatus("TOURNAMENT DONE (" + points + " pts)");
                                 viewer.addEvent("Tournament complete: W=" + wins + " D=" + draws + " L=" + losses + " pts=" + points);
+                                if (viewer.getPort() > 0) {
+                                    holdViewerOnExit.set(true);
+                                }
                                 sessionDone = true;
                                 running.set(false);
                             }
@@ -379,6 +386,14 @@ public final class AgentClient {
                 }
             }
         } finally {
+            if (holdViewerOnExit.get() && viewer.getPort() > 0) {
+                System.out.println("[Viewer] View match replay at http://127.0.0.1:" + viewer.getPort() + "/ (press Ctrl+C to exit)");
+                try {
+                    exitLatch.await();
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             try {
                 Runtime.getRuntime().removeShutdownHook(shutdownHook);
             } catch (IllegalStateException ignored) {}
