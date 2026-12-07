@@ -25,6 +25,8 @@ public final class AgentWarsTests {
     public static void main(String[] args) throws Exception {
         int games = args.length > 0 ? Integer.parseInt(args[0]) : 40;
         long seed = args.length > 1 ? Long.parseLong(args[1]) : 20261207L;
+        int onlyPolicy = args.length > 2 ? Integer.parseInt(args[2]) : -1;
+        if (onlyPolicy < -1 || onlyPolicy > 4) throw new IllegalArgumentException("policy index must be 0..4");
         testDirectionsAndLegality();
         testSimultaneousMovementAndTrails();
         testPickupRules();
@@ -39,7 +41,7 @@ public final class AgentWarsTests {
         testMixedPolicy();
         testViewerPayloadContract();
         System.out.println("Unit/scenario checks passed: " + checks);
-        runSelfPlay(games, seed);
+        runSelfPlay(games, seed, onlyPolicy);
     }
 
     private static void testDirectionsAndLegality() {
@@ -434,15 +436,20 @@ public final class AgentWarsTests {
         eq(baseline + 27, pickup, "available pickup value reflects relative shortest-path race");
         Sim.State held = without.copy(); held.hasBomb[0] = true;
         eq(baseline + 40, AgentStrategy.evaluateForTest(held, 0), "held bomb has explicit tactical resource value");
+        Sim.State center = state(1, new int[] {4, 4}, new int[] {8, 8}, 13);
+        Sim.State corner = state(1, new int[] {0, 0}, new int[] {8, 8}, 13);
+        check(AgentStrategy.futureMobilityForTest(center, 0) > AgentStrategy.futureMobilityForTest(corner, 0),
+            "future-exit heuristic prefers open interior over corner confinement");
     }
 
-    private static void runSelfPlay(int games, long seed) {
+    private static void runSelfPlay(int games, long seed, int onlyPolicy) {
         if (games < 1) throw new IllegalArgumentException("games must be positive");
         Random maps = new Random(seed);
         int wins = 0, losses = 0, draws = 0, illegal = 0, timeouts = 0, unfinished = 0, totalTurns = 0;
         int bombPlacements = 0, bombKills = 0, bombSelfDeaths = 0, bombDraws = 0;
         String[] policyNames = {"random", "mobility", "territory", "visible-chaser", "pickup-bomb"};
         int[][] results = new int[policyNames.length][3];
+        int[][] lossKinds = new int[policyNames.length][3]; // no-moves, blast, other
         long exceptionsBefore = AgentStrategy.strategyExceptionCount();
         List<Long> times = new ArrayList<>();
         for (int game = 0; game < games; game++) {
@@ -463,12 +470,14 @@ public final class AgentWarsTests {
             AgentStrategy.MatchMemory candidateMemory = new AgentStrategy.MatchMemory(starts[candidatePlayer]);
             Sim.State state = new Sim.State(1, posA, posB, obstacles, 3 + maps.nextInt(10));
             Random random = new Random(seed ^ (73000L + 0x9E3779B97F4A7C15L * game));
-            int policy = game % policyNames.length;
+            int policy = onlyPolicy >= 0 ? onlyPolicy : game % policyNames.length;
             int completed = 0;
             int gameTurns = 0;
+            int lossKind = 2;
+            String[] recent = new String[4];
             while (state.winner == Sim.ONGOING && completed++ < 120) {
                 state = Sim.prepareTurn(state);
-                if (state.winner != Sim.ONGOING) break;
+                if (state.winner != Sim.ONGOING) { lossKind = 0; break; }
                 Action[] actions = new Action[2];
                 for (int p = 0; p < 2; p++) {
                     int other = 1 - p;
@@ -485,6 +494,8 @@ public final class AgentWarsTests {
                     if (p == candidatePlayer) {
                         long startNs = System.nanoTime();
                         actions[p] = AgentStrategy.chooseAction(observation, candidateMemory);
+                        recent[gameTurns % recent.length] = "t=" + state.turn + " pos=" + java.util.Arrays.toString(state.pos[p])
+                            + " opp=" + (visibleOpp == null ? "hidden" : java.util.Arrays.toString(visibleOpp)) + " action=" + actions[p];
                         long elapsed = System.nanoTime() - startNs;
                         times.add(elapsed);
                         if (elapsed >= DECISION_BUDGET_NS) timeouts++;
@@ -504,6 +515,7 @@ public final class AgentWarsTests {
                     }
                     state = step.state;
                     gameTurns++;
+                    if (step.event.equals("blast") && state.winner >= 0 && state.winner != candidatePlayer) lossKind = 1;
                 } catch (IllegalArgumentException ex) {
                     illegal++;
                     state.winner = 1 - candidatePlayer;
@@ -513,7 +525,11 @@ public final class AgentWarsTests {
             if (state.winner == Sim.ONGOING) { unfinished++; draws++; results[policy][1]++; }
             else if (state.winner == Sim.DRAW) { draws++; results[policy][1]++; }
             else if (state.winner == candidatePlayer) { wins++; results[policy][0]++; }
-            else { losses++; results[policy][2]++; }
+            else { losses++; results[policy][2]++; lossKinds[policy][lossKind]++; }
+            if (state.winner != candidatePlayer && state.winner != Sim.DRAW && policy == onlyPolicy && losses <= 8)
+                System.out.println("  loss seed=" + seed + " game=" + game + " turns=" + gameTurns
+                    + " cause=" + (lossKind == 0 ? "NO_MOVES" : lossKind == 1 ? "BLAST" : "OTHER")
+                    + " recent=" + java.util.Arrays.toString(recent));
         }
         long[] sorted = times.stream().mapToLong(Long::longValue).sorted().toArray();
         long p50 = percentile(sorted, 0.50), p95 = percentile(sorted, 0.95), max = sorted.length == 0 ? 0 : sorted[sorted.length - 1];
@@ -532,6 +548,8 @@ public final class AgentWarsTests {
                 System.out.println("  vs " + policyNames[i] + ": games=" + count
                     + " W=" + results[i][0] + " D=" + results[i][1] + " L=" + results[i][2]
                     + " win_rate_95ci=" + percent(ci[0]) + ".." + percent(ci[1]));
+                System.out.println("    candidate loss causes: no_moves=" + lossKinds[i][0]
+                    + " blast=" + lossKinds[i][1] + " other=" + lossKinds[i][2]);
             }
         }
     }

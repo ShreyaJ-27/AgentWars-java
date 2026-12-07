@@ -4,14 +4,14 @@
 
 - The official Java WebSocket client remains the live transport and receives the 5x5-fogged turn observations.
 - `Play` loads the existing `.env` without changing it; process environment takes precedence. The official client normalizes an HTTPS root to the WebSocket route and protects the turn callback with a legal fallback.
-- State-dependent strategy: flood-fill space, mobility, known-space Voronoi, topology-diverse hidden-opponent samples, observed movement priors, simultaneous maximin search, regret-matching mixed root policy when the opponent is visible, match/turn seeded action sampling, pickup race/value, selective bomb escape/forced-kill logic, and exact small-region endgame search with transposition and reachability bounds.
+- State-dependent strategy: flood-fill space, mobility, known-space Voronoi, topology-diverse hidden-opponent samples, observed movement priors, simultaneous maximin search, regret-matching mixed root policy when the opponent is visible, match/turn seeded action sampling, next-step exit potential, pickup race/value, selective bomb escape/forced-kill logic, and exact small-region endgame search with transposition and reachability bounds.
 - Diagnostics now report real candidate maximin score, worst/mean response, reachable space, mobility, territory difference, adverse-response count, belief, completed depth, elapsed time, fallback status, selected move, match ID/seat, and result.
 - The official latest fork integration changes are merged: WebSocket URL normalization, turn-callback hardening, viewer mode/replay payload, and corrected `knownTrails` schema. The existing viewer receives structured battle-log events for each actual agent action.
 - No second viewer, local mock server, or strategy-side omniscient state was added.
 
 ## Test results
 
-See docs/TEST_RESULTS.md for the default 100-game league, the fresh 8675309 layout-seed 100-game test, 117 checks, timing, and hosted-match limits. Fresh-seed result: 63W/8D/29L versus five scripted baselines, not tournament teams.
+See docs/TEST_RESULTS.md for the default 100-game league, the fresh 8675309 layout-seed 100-game test, 117 checks, timing, and hosted-match limits. Fresh-seed result: 63W/8D/29L versus five scripted baselines, not tournament teams. The targeted territory run after the exit-scoring fix was 26W/4D/10L over only 40 games.
 
 ## Local practice commands
 

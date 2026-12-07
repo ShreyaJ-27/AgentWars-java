@@ -627,7 +627,9 @@ public final class AgentStrategy {
         int mine = reachable(s, ourPlayer), theirs = reachable(s, other);
         int myMoves = s.legalMoves(ourPlayer).size(), theirMoves = s.legalMoves(other).size();
         int territory = territory(s, ourPlayer);
-        int value = 8 * (mine - theirs) + 5 * (myMoves - theirMoves) + 2 * territory;
+        int myFuture = futureMobility(s, ourPlayer), theirFuture = futureMobility(s, other);
+        int value = 8 * (mine - theirs) + 5 * (myMoves - theirMoves) + 2 * territory
+            + 3 * (myFuture - theirFuture);
         value += BOMB_RESOURCE_VALUE * ((s.hasBomb[ourPlayer] ? 1 : 0) - (s.hasBomb[other] ? 1 : 0));
         if (s.pickupAvailable && !s.hasBomb[ourPlayer]) {
             int mineToPickup = pickupDistance(s, ourPlayer), theirsToPickup = pickupDistance(s, other);
@@ -641,6 +643,29 @@ public final class AgentStrategy {
         }
         return value;
     }
+
+    /** Rewards moves whose next landing cells retain several exits after the origin becomes a trail. */
+    private static int futureMobility(Sim.State s, int player) {
+        int r0 = s.pos[player][0], c0 = s.pos[player][1], other = 1 - player;
+        int total = 0, count = 0, best = 0;
+        for (String first : BoardState.DIRECTIONS) {
+            int[] d1 = BoardState.delta(first); int r1 = r0 + d1[0], c1 = c0 + d1[1];
+            if (!s.inBounds(r1, c1) || s.blocked(r1, c1)
+                    || (r1 == s.pos[other][0] && c1 == s.pos[other][1])) continue;
+            int exits = 0;
+            for (String second : BoardState.DIRECTIONS) {
+                int[] d2 = BoardState.delta(second); int r2 = r1 + d2[0], c2 = c1 + d2[1];
+                if (!s.inBounds(r2, c2) || s.blocked(r2, c2)
+                        || (r2 == r0 && c2 == c0)
+                        || (r2 == s.pos[other][0] && c2 == s.pos[other][1])) continue;
+                exits++;
+            }
+            total += exits; count++; best = Math.max(best, exits);
+        }
+        return count == 0 ? 0 : 2 * best + total / count;
+    }
+
+    static int futureMobilityForTest(Sim.State s, int player) { return futureMobility(s, player); }
 
     /** Shortest currently traversable route to the center pickup; unknown cells are not involved in Sim states. */
     private static int pickupDistance(Sim.State s, int player) {
