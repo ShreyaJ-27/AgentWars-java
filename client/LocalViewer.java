@@ -43,6 +43,7 @@ public final class LocalViewer {
     private int[] startPos = null;
     private List<int[]> obstacles = new ArrayList<>();
     private Map<String, Object> finalBoard = null;
+    private Map<String, Object> endInfo = null;
     private final List<Map<String, Object>> turns = new ArrayList<>();
     private final List<String> events = new ArrayList<>();
 
@@ -124,6 +125,7 @@ public final class LocalViewer {
         this.startPos = start.pos;
         this.obstacles = new ArrayList<>(start.obstacles);
         this.finalBoard = null;
+        this.endInfo = null;
         this.turns.clear();
         addEvent("Match started: " + start.matchId + " (Seat " + start.you + ")");
     }
@@ -138,7 +140,9 @@ public final class LocalViewer {
         snap.put("pickup", turn.pickup);
         snap.put("hasBomb", turn.hasBomb);
         snap.put("strikes", turn.strikes);
-        snap.put("action", chosenAction != null ? chosenAction.toString() : null);
+        String action = chosenAction != null ? chosenAction.toString() : null;
+        snap.put("chosenAction", action);
+        snap.put("legalMoves", turn.board.legalMoves(turn.pos, turn.opp));
 
         if (turn.placed != null) {
             Map<String, Object> p = new LinkedHashMap<>();
@@ -170,6 +174,13 @@ public final class LocalViewer {
         String outcome = end.isDraw() ? "DRAW" : (end.didWin(you) ? "WIN" : "LOSS");
         this.status = "ENDED (" + outcome + ": " + end.reason + ")";
         this.finalBoard = end.finalBoard;
+        this.endInfo = new LinkedHashMap<>();
+        this.endInfo.put("winner", end.winner);
+        this.endInfo.put("reason", end.reason);
+        this.endInfo.put("t", end.t);
+        this.endInfo.put("won", end.didWin(you));
+        this.endInfo.put("draw", end.isDraw());
+        this.endInfo.put("finalBoard", end.finalBoard);
         addEvent("Match ended: " + outcome + " (" + end.reason + ") at turn " + end.t);
     }
 
@@ -198,7 +209,9 @@ public final class LocalViewer {
         state.put("startPos", startPos);
         state.put("obstacles", obstacles);
         state.put("finalBoard", finalBoard);
-        state.put("turns", turns);
+        // Keep the wire keys aligned with viewer.html's playback model.
+        state.put("frames", turns);
+        state.put("endInfo", endInfo);
         state.put("events", events);
         return Json.stringify(state);
     }
