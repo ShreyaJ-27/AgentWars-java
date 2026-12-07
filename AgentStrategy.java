@@ -628,8 +628,10 @@ public final class AgentStrategy {
         int myMoves = s.legalMoves(ourPlayer).size(), theirMoves = s.legalMoves(other).size();
         int territory = territory(s, ourPlayer);
         int myFuture = futureMobility(s, ourPlayer), theirFuture = futureMobility(s, other);
+        // Strongly prefer cells with several exits on the next move; raw flood-fill
+        // otherwise overvalues edge corridors that look large but end in a trap.
         int value = 8 * (mine - theirs) + 5 * (myMoves - theirMoves) + 2 * territory
-            + 3 * (myFuture - theirFuture);
+            + 10 * (myFuture - theirFuture);
         value += BOMB_RESOURCE_VALUE * ((s.hasBomb[ourPlayer] ? 1 : 0) - (s.hasBomb[other] ? 1 : 0));
         if (s.pickupAvailable && !s.hasBomb[ourPlayer]) {
             int mineToPickup = pickupDistance(s, ourPlayer), theirsToPickup = pickupDistance(s, other);
