@@ -16,7 +16,7 @@ From the repository root:
 .\scripts\run-local.ps1 -ValidateOnly
 ```
 
-The test command runs compilation, focused self-tests, simulator/protocol/viewer scenarios and fogged candidate-versus-random self-play. It does not need `.env` or a server. `-ValidateOnly` checks `.env` and compiles without connecting.
+The test command compiles the project, runs focused self-tests and simulator/protocol/viewer checks, then plays fogged self-play against random, mobility, territory, visible-chaser, and pickup/bomb baselines. It does not need .env or a server. `-ValidateOnly` checks .env and compiles without connecting.
 
 ## Start a hosted practice match
 

@@ -104,12 +104,19 @@ public final class EndgameSolver {
     private static final class Dfs {
         final Region region;
         final Budget budget;
+        final java.util.HashSet<Long> transpositions = new java.util.HashSet<>();
         int best;
         Dfs(Region region, Budget budget) { this.region = region; this.budget = budget; }
 
         int visit(int at, long visited, int depth) {
             if (!budget.visit()) return best;
+            long key = (visited << 5) | at;
+            if (!transpositions.add(key)) return best;
             if (depth > best) best = depth;
+            // If the current endpoint cannot reach enough unvisited vertices to beat best,
+            // stop exploring this branch. This is an admissible upper bound, not an estimate.
+            int reachableRemaining = reachableUnvisited(at, (int) visited);
+            if (depth + reachableRemaining <= best) return best;
             int candidates = region.neighborMasks[at] & (int) ~visited;
             int[] ordered = new int[region.size]; int count = 0;
             while (candidates != 0) {
@@ -128,6 +135,21 @@ public final class EndgameSolver {
                 visit(next, visited | (1L << next), depth + 1);
             }
             return best;
+        }
+
+        private int reachableUnvisited(int at, int visited) {
+            int unvisited = ((1 << region.size) - 1) & ~visited;
+            int frontier = region.neighborMasks[at] & unvisited;
+            int reached = 0;
+            while (frontier != 0) {
+                int bit = Integer.numberOfTrailingZeros(frontier);
+                int node = 1 << bit;
+                frontier &= ~node;
+                if ((reached & node) != 0) continue;
+                reached |= node;
+                frontier |= region.neighborMasks[bit] & unvisited & ~reached;
+            }
+            return Integer.bitCount(reached);
         }
     }
 }

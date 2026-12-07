@@ -42,7 +42,7 @@
 
 ## Current verification
 
-Four latest hosted practice matches completed: three wins and one loss; one match was Seat A loss by `NO_MOVES` after 25 decisions. The latest 100-game local comparison against random legal play achieved 87% wins and 6% draws. Neither result proves an 85% success rate against tournament teams. See `docs/TEST_RESULTS.md` for all match IDs and timing.
+Four hosted practice matches completed before this strategy update: three wins and one loss. The final local 100-game opponent league run achieved 66 wins, 8 draws, and 26 losses across five simple policies. This is not a tournament-team benchmark. See docs/TEST_RESULTS.md for timings and policy breakdown.
 
 ## Manual acceptance checklist
 

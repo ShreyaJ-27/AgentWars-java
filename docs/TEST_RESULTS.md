@@ -6,12 +6,13 @@ Verified on 2026-12-07 with the merged fork code and installed JDK 26 (sources c
 
 - `javac -Xlint:all -d out Play.java Sim.java AgentStrategy.java EndgameSolver.java BombTactics.java AgentLog.java AgentWarsTests.java client\*.java` — passed with no warnings.
 - `java -cp out Play --self-test` — 8 focused checks passed.
-- `java -cp out AgentWarsTests 20` — 103 simulator, strategy, protocol, and viewer-payload checks passed; 20 self-play games completed.
-- Latest full command `.\scripts\run-tests.ps1 -SelfPlayGames 100`: 87 wins, 6 draws, 7 losses vs the random legal baseline (87% wins, 93% non-loss); 0 illegal actions, strategy exceptions, timeout decisions, or unfinished matches. Average 18.700 turns; p50 62.191 ms, p95 93.650 ms, max 125.556 ms.
-- 200-game batch before adding diagnostics-only candidate breakdown fields: 174 wins, 7 draws, 19 losses vs the random legal baseline (87% wins, 90.5% non-loss); 0 illegal actions, exceptions, timeout decisions, or unfinished games. Average 18.300 turns; p50 58.222 ms, p95 76.352 ms, max 122.303 ms. The breakdown fields do not alter scores or action ordering; the latest 20-game run rechecked the rebuilt code.
-- Bomb rule/tactic scenarios cover forced placement, safe owner escape, rejecting opponent escape, countdowns, self-elimination, and simultaneous blast outcomes. Bomb use is selective; the 200-game random-baseline batch had 3 placements and no bomb kills.
+- java -cp out AgentWarsTests 20: 117 simulator, strategy, protocol, viewer, belief, mixed-policy and pickup evaluation checks passed; 20 league games completed.
+- Final 100-game league: 66 wins, 8 draws, 26 losses across five policies; zero illegal actions, exceptions, timeouts, or unfinished games. Average 19.760 turns; decision p50 60.710 ms, p95 92.342 ms, max 121.377 ms; 95% Wilson win interval 56.3-74.5%.
+- By policy (20 games each): random 15W/2D/3L; mobility 11W/1D/8L; territory 15W/1D/4L; visible chaser 17W/0D/3L; pickup/bomb 8W/4D/8L.
+- Earlier 500-game league run on the pre-regret-matching and pre-stronger-bomb-valuation variant: 314W/45D/141L; p50 61.125 ms, p95 97.270 ms, max 234.625 ms; zero illegal actions, exceptions, timeouts, or unfinished games. This is a prior strategy revision; final code has the separate 100-game test above.
+- Bomb scenarios cover forced placement, safe owner escape, rejecting opponent escape, countdowns, self-elimination, and simultaneous blast outcomes. The final 100-game run had 6 bomb placements and no bomb kills; bomb planning remains conservative.
 
-The self-play opponent is a random legal policy. These numbers do not establish an 87% win rate against tournament teams.
+The league policies are simple hand-written baselines, not tournament teams. These results are regression benchmarks, not evidence of tournament win rate.
 
 ## Real WebSocket practice matches
 

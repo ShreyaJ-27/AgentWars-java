@@ -4,14 +4,14 @@
 
 - The official Java WebSocket client remains the live transport and receives the 5x5-fogged turn observations.
 - `Play` loads the existing `.env` without changing it; process environment takes precedence. The official client normalizes an HTTPS root to the WebSocket route and protects the turn callback with a legal fallback.
-- State-dependent strategy: known and optimistic flood-fill space, immediate mobility, known-space Voronoi, hidden-opponent belief scenarios, simultaneous maximin response evaluation, iterative deepening, match/turn-seeded tie ordering, safe legal fallback, selective forced-kill bomb tactics, and bounded exact small-region endgame solver.
+- State-dependent strategy: flood-fill space, mobility, known-space Voronoi, topology-diverse hidden-opponent samples, observed movement priors, simultaneous maximin search, regret-matching mixed root policy when the opponent is visible, match/turn seeded action sampling, pickup race/value, selective bomb escape/forced-kill logic, and exact small-region endgame search with transposition and reachability bounds.
 - Diagnostics now report real candidate maximin score, worst/mean response, reachable space, mobility, territory difference, adverse-response count, belief, completed depth, elapsed time, fallback status, selected move, match ID/seat, and result.
 - The official latest fork integration changes are merged: WebSocket URL normalization, turn-callback hardening, viewer mode/replay payload, and corrected `knownTrails` schema. The existing viewer receives structured battle-log events for each actual agent action.
 - No second viewer, local mock server, or strategy-side omniscient state was added.
 
 ## Test results
 
-See `docs/TEST_RESULTS.md` for commands, 103 scenario/protocol/viewer checks, 200-game baseline self-play, per-decision timing, and actual hosted match IDs/results. The latest four server matches were 3 wins and 1 loss; do not interpret that small sample as a reliable win-rate estimate. Latest 100-game self-play on final code was 87W/6D/7L versus a random legal opponent, not other tournament teams.
+See docs/TEST_RESULTS.md for the final 117-check run, five-policy opponent league, 500-game pre-equilibrium comparison, decision timings, and hosted matches recorded before this strategy update. Final 100-game result is 66W/8D/26L versus simple scripted baselines, not tournament teams.
 
 ## Local practice commands
 
@@ -32,11 +32,13 @@ Run local tests with:
 .\scripts\run-tests.ps1 -SelfPlayGames 100
 ```
 
+The configured 3-second server timeout results in a 600 ms soft decision budget, leaving substantial response margin. The final local league run measured p95 92.342 ms and maximum 121.377 ms.
+
 ## Remaining limitations
 
-- No 200-game tournament-team comparison or meaningful opponent pool is available locally. The random-baseline self-play win rate is not a competition win rate.
-- Simultaneous-response search is bounded to two plies and up to 12 plausible opponent positions. The belief model remains approximate under fog.
-- Bomb use is conservative and currently emits few placements; hosted matches included a loss while holding a bomb. Improve bomb value only with additional carefully tested tactical scenarios.
+- No tournament-team agents are available locally. The five-policy self-play league is a synthetic baseline benchmark, not competition evidence.
+- Simultaneous-response search is bounded to two plies and up to 12 sampled hidden-opponent positions. The belief and observed-direction model remain approximate under fog. The visible-opponent root matrix uses 160 regret-matching iterations.
+- Bomb use remains conservative and emitted few placements in self-play; the tactical module mainly accepts forced kills with checked owner escape. Broader bomb planning still needs tactical scenario coverage.
 - The simulator has scenario coverage, but no exported authoritative server replay was available for exact turn-by-turn cross-checking.
 - Practice matchmaking currently assigns one match per lobby session in the observed protocol; restart the launcher for another practice match. Viewer replay state is process memory and is lost when that Java process is stopped; JSONL diagnostics remain on disk.
 

@@ -3,12 +3,12 @@ import client.BoardState;
 import client.StartInfo;
 import client.TurnState;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 /** Belief-aware, bounded simultaneous-response strategy used by the protocol callback. */
 public final class AgentStrategy {
     private static final int MAX_BELIEF_SCENARIOS = 12;
+    private static final int BOMB_RESOURCE_VALUE = 40;
     private static long strategyExceptions;
 
     private AgentStrategy() {}
@@ -19,6 +19,8 @@ public final class AgentStrategy {
         final long turnTimeoutMs;
         final long matchSeed;
         final boolean[][] belief = new boolean[9][9];
+        final int[] observedMoveCounts = new int[BoardState.DIRECTIONS.size()];
+        int observedMoves;
         int lastUpdateTurn;
         int lastObservedTurn;
         int lastSeenRow;
@@ -35,6 +37,17 @@ public final class AgentStrategy {
 
         void update(TurnState state) {
             if (state.opp != null && valid(state.opp[0], state.opp[1])) {
+                if (lastObservedTurn + 1 == state.t) {
+                    int dr = state.opp[0] - lastSeenRow, dc = state.opp[1] - lastSeenCol;
+                    for (int i = 0; i < BoardState.DIRECTIONS.size(); i++) {
+                        int[] delta = BoardState.delta(BoardState.DIRECTIONS.get(i));
+                        if (delta[0] == dr && delta[1] == dc) {
+                            observedMoveCounts[i]++;
+                            observedMoves++;
+                            break;
+                        }
+                    }
+                }
                 clear(belief);
                 belief[state.opp[0]][state.opp[1]] = true;
                 lastSeenRow = state.opp[0]; lastSeenCol = state.opp[1];
@@ -79,10 +92,92 @@ public final class AgentStrategy {
         List<int[]> positions() {
             List<int[]> result = new ArrayList<>();
             for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) if (belief[r][c]) result.add(new int[] {r, c});
-            result.sort(Comparator.comparingInt((int[] p) -> Math.abs(p[0] - 4) + Math.abs(p[1] - 4))
-                .thenComparingInt(p -> p[0] * 9 + p[1]));
-            if (result.size() > MAX_BELIEF_SCENARIOS) return new ArrayList<>(result.subList(0, MAX_BELIEF_SCENARIOS));
+            result.sort((a, b) -> Integer.compare(a[0] * 9 + a[1], b[0] * 9 + b[1]));
             return result;
+        }
+
+        /** Retains threat and topology diversity instead of selecting hidden positions near board center. */
+        List<int[]> scenarioPositions(int[] ourPos, BoardState board) {
+            List<int[]> candidates = positions();
+            if (candidates.size() <= MAX_BELIEF_SCENARIOS) return candidates;
+            List<int[]> selected = new ArrayList<>(MAX_BELIEF_SCENARIOS);
+            for (int i = 0; i < 4 && selected.size() < MAX_BELIEF_SCENARIOS; i++)
+                addExtremum(candidates, selected, p -> manhattan(p, ourPos), false); // nearest threats
+            addExtremum(candidates, selected, p -> manhattan(p, ourPos), true);  // distant uncertainty
+            if (valid(lastSeenRow, lastSeenCol) && belief[lastSeenRow][lastSeenCol])
+                addCandidate(candidates, selected, lastSeenRow, lastSeenCol);
+            for (int i = 0; i < 3 && selected.size() < MAX_BELIEF_SCENARIOS; i++) {
+                int[] best = null; int bestScore = Integer.MIN_VALUE;
+                for (int[] p : candidates) if (!contains(selected, p)) {
+                    int moves = 0;
+                    for (String d : BoardState.DIRECTIONS) {
+                        int[] delta = BoardState.delta(d); int r = p[0] + delta[0], c = p[1] + delta[1];
+                        if (board.inBounds(r, c) && !board.isBlocked(r, c)
+                                && (ourPos == null || r != ourPos[0] || c != ourPos[1])) moves++;
+                    }
+                    int score = moves * 100 - Math.abs(p[0] - ourPos[0]) - Math.abs(p[1] - ourPos[1]);
+                    if (score > bestScore) { best = p; bestScore = score; }
+                }
+                if (best != null) selected.add(best);
+            }
+            // Farthest-point sampling preserves separated corridors and distinct regions.
+            while (selected.size() < MAX_BELIEF_SCENARIOS && selected.size() < candidates.size()) {
+                int[] best = null; int bestDistance = -1;
+                for (int[] p : candidates) if (!contains(selected, p)) {
+                    int nearest = Integer.MAX_VALUE;
+                    for (int[] q : selected) nearest = Math.min(nearest, squaredDistance(p, q));
+                    if (nearest > bestDistance || (nearest == bestDistance
+                            && (best == null || p[0] * 9 + p[1] < best[0] * 9 + best[1]))) {
+                        best = p; bestDistance = nearest;
+                    }
+                }
+                if (best == null) break;
+                selected.add(best);
+            }
+            return selected;
+        }
+
+        double opponentMoveModelStrength() {
+            return observedMoves < 3 ? 0.0 : Math.min(0.35, observedMoves / (observedMoves + 12.0) * 0.35);
+        }
+
+        double replyProbability(String direction, List<String> legalReplies) {
+            if (legalReplies.isEmpty()) return 0.0;
+            double strength = opponentMoveModelStrength();
+            int dirIndex = -1;
+            for (int i = 0; i < BoardState.DIRECTIONS.size(); i++)
+                if (BoardState.DIRECTIONS.get(i).equals(direction)) { dirIndex = i; break; }
+            int count = dirIndex < 0 ? 0 : observedMoveCounts[dirIndex];
+            int legalObserved = 0;
+            for (String reply : legalReplies) {
+                for (int i = 0; i < BoardState.DIRECTIONS.size(); i++)
+                    if (BoardState.DIRECTIONS.get(i).equals(reply)) legalObserved += observedMoveCounts[i];
+            }
+            double learned = (count + 1.0) / (legalObserved + legalReplies.size());
+            return (1.0 - strength) / legalReplies.size() + strength * learned;
+        }
+
+        private static int manhattan(int[] p, int[] q) {
+            return q == null ? 0 : Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]);
+        }
+        private static int squaredDistance(int[] a, int[] b) {
+            int dr = a[0] - b[0], dc = a[1] - b[1]; return dr * dr + dc * dc;
+        }
+        private static boolean contains(List<int[]> list, int[] p) {
+            for (int[] q : list) if (q[0] == p[0] && q[1] == p[1]) return true;
+            return false;
+        }
+        private static void addCandidate(List<int[]> candidates, List<int[]> selected, int r, int c) {
+            for (int[] p : candidates) if (p[0] == r && p[1] == c && !contains(selected, p)) { selected.add(p); return; }
+        }
+        private static void addExtremum(List<int[]> candidates, List<int[]> selected,
+                java.util.function.ToIntFunction<int[]> score, boolean max) {
+            int[] best = null; int value = max ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+            for (int[] p : candidates) {
+                int next = score.applyAsInt(p);
+                if ((max ? next > value : next < value) && !contains(selected, p)) { best = p; value = next; }
+            }
+            if (best != null) selected.add(best);
         }
 
         double confidence() {
@@ -144,9 +239,9 @@ public final class AgentStrategy {
         if (fallback == null) throw new IllegalStateException("No legal move exists; the server should have ended the match");
         long startNs = System.nanoTime();
         long hardMs = memory == null || memory.turnTimeoutMs <= 0
-            ? 500L : Math.min(1500L, memory.turnTimeoutMs / 2L);
+            ? 450L : Math.min(900L, Math.max(1L, memory.turnTimeoutMs / 3L));
         if (hardMs < 1) hardMs = 1;
-        long softMs = Math.min(1000L, hardMs * 4L / 5L);
+        long softMs = Math.min(600L, hardMs * 2L / 3L);
         if (budgetOverrideMs >= 0) softMs = Math.min(softMs, budgetOverrideMs);
         long softDeadline = startNs + softMs * 1_000_000L;
         try {
@@ -155,7 +250,7 @@ public final class AgentStrategy {
                 Math.min(softDeadline, System.nanoTime() + 15_000_000L));
             if (tacticalBomb != null) return makeDecision(tacticalBomb, java.util.Map.of(), 0, memory,
                 false, "forced_kill", startNs);
-            List<int[]> hypotheses = memory == null ? new ArrayList<>() : memory.positions();
+            List<int[]> hypotheses = memory == null ? new ArrayList<>() : memory.scenarioPositions(state.pos, state.board);
             if (state.opp != null) hypotheses = List.of(state.opp.clone());
             if (hypotheses.isEmpty()) return makeDecision(Play.chooseAction(state), java.util.Map.of(), 0,
                 memory, true, "no_opponent_belief", startNs);
@@ -163,19 +258,36 @@ public final class AgentStrategy {
                 : 0.60 + 0.35 * (1.0 - (memory == null ? 0.0 : memory.confidence()));
             List<String> legal = state.board.legalMoves(state.pos, state.opp);
             long tieSeed = (memory == null ? 0L : memory.matchSeed) ^ (0xD1B54A32D192ED03L * state.t);
-            SearchPass shallow = search(state, hypotheses, legal, softDeadline, false, riskWeight, tieSeed);
+            SearchPass shallow = search(state, hypotheses, legal, softDeadline, false, riskWeight, tieSeed, memory);
             if (!shallow.complete) return makeDecision(fallback, java.util.Map.of(), 0, memory,
                 true, "deadline_before_depth_1", startNs);
-            Action best = shallow.action;
+            Action best = mixedNearBest(shallow.scores, shallow.action, tieSeed);
             if (System.nanoTime() >= softDeadline) return makeDecision(best, shallow.scores, shallow.analysis, 1, memory,
                 false, "maximin_depth_1", startNs);
 
             // Deepen by one complete simultaneous action pair. An interrupted iteration is discarded.
             long deepDeadline = Math.min(softDeadline, System.nanoTime() + 50_000_000L);
-            SearchPass deeper = search(state, hypotheses, legal, deepDeadline, true, riskWeight, tieSeed);
-            return deeper.complete
-                ? makeDecision(deeper.action, deeper.scores, deeper.analysis, 2, memory, false, "maximin_depth_2", startNs)
-                : makeDecision(best, shallow.scores, shallow.analysis, 1, memory, false, "last_completed_depth_1", startNs);
+            SearchPass deeper = search(state, hypotheses, legal, deepDeadline, true, riskWeight, tieSeed, memory);
+            SearchPass completed = deeper.complete ? deeper : shallow;
+            Action selected = deeper.complete ? mixedNearBest(deeper.scores, deeper.action, tieSeed) : best;
+            String reason = deeper.complete ? "maximin_depth_2" : "last_completed_depth_1";
+            if (state.opp != null) {
+                RootGame rootGame = rootEquilibrium(state, legal, softDeadline);
+                if (rootGame != null) {
+                    double[] policy = rootGame.equilibrium;
+                    if (memory != null && memory.opponentMoveModelStrength() > 0.0) {
+                        double[] opponentPrior = new double[rootGame.replies.size()];
+                        for (int j = 0; j < opponentPrior.length; j++)
+                            opponentPrior[j] = memory.replyProbability(rootGame.replies.get(j), rootGame.replies);
+                        policy = blendEmpiricalBestResponse(policy, rootGame.payoff, opponentPrior,
+                            memory.opponentMoveModelStrength() * 0.5);
+                    }
+                    selected = sampleMixed(legal, policy, tieSeed);
+                    reason = "simultaneous_regret_matching_depth_" + (deeper.complete ? 2 : 1);
+                }
+            }
+            return makeDecision(selected, completed.scores, completed.analysis, deeper.complete ? 2 : 1,
+                memory, false, reason, startNs);
         } catch (RuntimeException ex) {
             synchronized (AgentStrategy.class) { strategyExceptions++; }
             System.err.println("[Agent] Search error; using legal fallback (" + ex.getClass().getSimpleName() + ")");
@@ -208,7 +320,7 @@ public final class AgentStrategy {
     }
 
     private static SearchPass search(TurnState observation, List<int[]> hypotheses, List<String> legal,
-            long deadline, boolean deepen, double riskWeight, long tieSeed) {
+            long deadline, boolean deepen, double riskWeight, long tieSeed, MatchMemory memory) {
         Action bestAction = legal.isEmpty() ? null : Action.move(legal.get(0));
         int bestValue = Integer.MIN_VALUE;
         java.util.Map<String, Integer> scores = new java.util.LinkedHashMap<>();
@@ -219,6 +331,8 @@ public final class AgentStrategy {
             if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false, scores, analysis);
             int worst = Integer.MAX_VALUE;
             long total = 0;
+            double modeledTotal = 0.0;
+            int modeledStates = 0;
             int samples = 0;
             int adverseResponses = 0;
             long ourSpaceTotal = 0, opponentSpaceTotal = 0, ourMobilityTotal = 0;
@@ -230,8 +344,10 @@ public final class AgentStrategy {
                     if (replies.isEmpty()) {
                         int value = 100_000;
                         worst = Math.min(worst, value); total += value; samples++;
+                        modeledTotal += value; modeledStates++;
                         continue;
                     }
+                    double stateExpected = 0.0;
                     for (String reply : replies) {
                         if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false, scores, analysis);
                         Sim.Step step;
@@ -251,6 +367,8 @@ public final class AgentStrategy {
                         worst = Math.min(worst, value);
                         total += value;
                         samples++;
+                        stateExpected += value * (memory == null ? 1.0 / replies.size()
+                            : memory.replyProbability(reply, replies));
                         if (value < 0) adverseResponses++;
                         ourSpaceTotal += reachable(step.state, 0);
                         opponentSpaceTotal += reachable(step.state, 1);
@@ -258,16 +376,20 @@ public final class AgentStrategy {
                         opponentMobilityTotal += step.state.legalMoves(1).size();
                         territoryTotal += territory(step.state, 0);
                     }
+                    modeledTotal += stateExpected;
+                    modeledStates++;
                 }
             }
             if (samples == 0) continue;
-            int mean = (int) (total / samples);
+            int mean = (int) (modeledStates == 0 ? total / samples : modeledTotal / modeledStates);
             int robust = (int) (riskWeight * worst + (1.0 - riskWeight) * mean);
             scores.put(direction, robust);
             java.util.Map<String, Object> metrics = new java.util.LinkedHashMap<>();
             metrics.put("maximinScore", robust);
             metrics.put("worstResponseScore", worst);
             metrics.put("meanResponseScore", mean);
+            metrics.put("observedOpponentMoves", memory == null ? 0 : memory.observedMoves);
+            metrics.put("opponentModelStrength", memory == null ? 0.0 : memory.opponentMoveModelStrength());
             metrics.put("responseCount", samples);
             metrics.put("adverseResponseCount", adverseResponses);
             if (samples > 0) {
@@ -281,6 +403,148 @@ public final class AgentStrategy {
             if (robust > bestValue) { bestValue = robust; bestAction = Action.move(direction); }
         }
         return new SearchPass(bestAction, true, scores, analysis);
+    }
+
+    /** Seeded mixture among near-equal robust moves reduces deterministic exploitability without sacrificing much value. */
+    static Action mixedNearBest(java.util.Map<String, Integer> scores, Action fallback, long seed) {
+        if (scores.size() < 2) return fallback;
+        int best = Integer.MIN_VALUE;
+        for (int value : scores.values()) best = Math.max(best, value);
+        int margin = Math.max(12, (int) (Math.abs((long) best) * 0.02));
+        List<String> candidates = new ArrayList<>();
+        double total = 0.0;
+        for (var entry : scores.entrySet()) if (entry.getValue() >= best - margin) {
+            candidates.add(entry.getKey());
+            total += Math.exp((entry.getValue() - (double) best) / 16.0);
+        }
+        if (candidates.size() < 2) return fallback;
+        long mixedSeed = seed ^ 0xA0761D6478BD642FL;
+        mixedSeed = (mixedSeed ^ (mixedSeed >>> 30)) * 0xBF58476D1CE4E5B9L;
+        mixedSeed = (mixedSeed ^ (mixedSeed >>> 27)) * 0x94D049BB133111EBL;
+        mixedSeed ^= mixedSeed >>> 31;
+        double draw = ((mixedSeed >>> 11) * 0x1.0p-53) * total;
+        for (String candidate : candidates) {
+            draw -= Math.exp((scores.get(candidate) - (double) best) / 16.0);
+            if (draw < 0.0) return Action.move(candidate);
+        }
+        return Action.move(candidates.get(candidates.size() - 1));
+    }
+
+    /** Approximate equilibrium for the observed simultaneous root game; null means deadline or invalid matrix. */
+    private static final class RootGame {
+        final double[][] payoff;
+        final double[] equilibrium;
+        final List<String> replies;
+        RootGame(double[][] payoff, double[] equilibrium, List<String> replies) {
+            this.payoff = payoff; this.equilibrium = equilibrium; this.replies = replies;
+        }
+    }
+
+    private static RootGame rootEquilibrium(TurnState observation, List<String> ownMoves, long deadline) {
+        if (observation.opp == null || ownMoves.isEmpty()) return null;
+        List<String> replies = rootReplies(observation);
+        if (replies.isEmpty()) return null;
+        List<Sim.State> roots = simulationStates(observation, observation.opp);
+        double[][] sums = new double[ownMoves.size()][replies.size()];
+        int[][] counts = new int[ownMoves.size()][replies.size()];
+        for (Sim.State root : roots) {
+            for (int i = 0; i < ownMoves.size(); i++) for (int j = 0; j < replies.size(); j++) {
+                if (System.nanoTime() >= deadline) return null;
+                Sim.Step step;
+                try {
+                    step = Sim.resolveTurn(root, Action.move(ownMoves.get(i)), Action.move(replies.get(j)));
+                } catch (IllegalArgumentException unavailable) {
+                    continue;
+                }
+                sums[i][j] += evaluate(step.state, 0, deadline);
+                counts[i][j]++;
+            }
+        }
+        double[][] payoff = new double[ownMoves.size()][replies.size()];
+        for (int i = 0; i < ownMoves.size(); i++) for (int j = 0; j < replies.size(); j++) {
+            if (counts[i][j] == 0) return null;
+            payoff[i][j] = sums[i][j] / counts[i][j];
+        }
+        return new RootGame(payoff, solveZeroSum(payoff, 160), replies);
+    }
+
+    private static List<String> rootReplies(TurnState state) {
+        return simulationStates(state, state.opp).get(0).legalMoves(1);
+    }
+
+    /** Regret matching over a small zero-sum payoff matrix; returns the time-average row policy. */
+    static double[] solveZeroSum(double[][] payoff, int iterations) {
+        if (payoff.length == 0 || payoff[0].length == 0 || iterations <= 0) return new double[0];
+        int rows = payoff.length, cols = payoff[0].length;
+        for (double[] row : payoff) if (row.length != cols) throw new IllegalArgumentException("ragged payoff matrix");
+        double[] rowRegret = new double[rows], colRegret = new double[cols];
+        double[] rowAverage = new double[rows], colAverage = new double[cols];
+        for (int step = 0; step < iterations; step++) {
+            double[] rowPolicy = regretPolicy(rowRegret), colPolicy = regretPolicy(colRegret);
+            double[] rowUtility = new double[rows], colUtility = new double[cols];
+            for (int i = 0; i < rows; i++) for (int j = 0; j < cols; j++) {
+                rowUtility[i] += payoff[i][j] * colPolicy[j];
+                colUtility[j] -= payoff[i][j] * rowPolicy[i];
+            }
+            double expectedRow = 0.0, expectedCol = 0.0;
+            for (int i = 0; i < rows; i++) expectedRow += rowPolicy[i] * rowUtility[i];
+            for (int j = 0; j < cols; j++) expectedCol += colPolicy[j] * colUtility[j];
+            for (int i = 0; i < rows; i++) { rowRegret[i] += rowUtility[i] - expectedRow; rowAverage[i] += rowPolicy[i]; }
+            for (int j = 0; j < cols; j++) { colRegret[j] += colUtility[j] - expectedCol; colAverage[j] += colPolicy[j]; }
+        }
+        normalize(rowAverage); normalize(colAverage);
+        return rowAverage;
+    }
+
+    static double[] blendEmpiricalBestResponse(double[] equilibrium, double[][] payoff,
+            double[] opponentPrior, double strength) {
+        if (equilibrium.length != payoff.length || opponentPrior.length == 0
+                || payoff.length == 0 || payoff[0].length != opponentPrior.length) return equilibrium;
+        strength = Math.max(0.0, Math.min(0.25, strength));
+        if (strength == 0.0) return equilibrium;
+        double bestValue = -Double.MAX_VALUE;
+        double[] bestResponse = new double[equilibrium.length];
+        for (int i = 0; i < payoff.length; i++) {
+            double expected = 0.0;
+            for (int j = 0; j < opponentPrior.length; j++) expected += payoff[i][j] * opponentPrior[j];
+            if (expected > bestValue + 1e-9) {
+                java.util.Arrays.fill(bestResponse, 0.0); bestResponse[i] = 1.0; bestValue = expected;
+            } else if (Math.abs(expected - bestValue) <= 1e-9) {
+                bestResponse[i] = 1.0;
+            }
+        }
+        normalize(bestResponse);
+        double[] result = equilibrium.clone();
+        for (int i = 0; i < result.length; i++) result[i] = (1.0 - strength) * result[i] + strength * bestResponse[i];
+        normalize(result);
+        return result;
+    }
+
+    private static double[] regretPolicy(double[] regrets) {
+        double[] policy = new double[regrets.length]; double sum = 0.0;
+        for (int i = 0; i < regrets.length; i++) { policy[i] = Math.max(0.0, regrets[i]); sum += policy[i]; }
+        if (sum == 0.0) java.util.Arrays.fill(policy, 1.0 / policy.length);
+        else for (int i = 0; i < policy.length; i++) policy[i] /= sum;
+        return policy;
+    }
+
+    private static void normalize(double[] values) {
+        double sum = 0.0; for (double value : values) sum += value;
+        if (sum == 0.0) java.util.Arrays.fill(values, 1.0 / values.length);
+        else for (int i = 0; i < values.length; i++) values[i] /= sum;
+    }
+
+    private static Action sampleMixed(List<String> moves, double[] probabilities, long seed) {
+        if (moves.isEmpty() || probabilities.length != moves.size()) return null;
+        long z = seed ^ 0xE7037ED1A0B428DBL;
+        z = (z ^ (z >>> 32)) * 0xD6E8FEB86659FD93L;
+        z ^= z >>> 32;
+        double draw = (z >>> 11) * 0x1.0p-53;
+        for (int i = 0; i < moves.size(); i++) {
+            draw -= probabilities[i];
+            if (draw < 0) return Action.move(moves.get(i));
+        }
+        return Action.move(moves.get(moves.size() - 1));
     }
 
     private static long tieRank(long seed, String direction) {
@@ -364,12 +628,47 @@ public final class AgentStrategy {
         int myMoves = s.legalMoves(ourPlayer).size(), theirMoves = s.legalMoves(other).size();
         int territory = territory(s, ourPlayer);
         int value = 8 * (mine - theirs) + 5 * (myMoves - theirMoves) + 2 * territory;
+        value += BOMB_RESOURCE_VALUE * ((s.hasBomb[ourPlayer] ? 1 : 0) - (s.hasBomb[other] ? 1 : 0));
+        if (s.pickupAvailable && !s.hasBomb[ourPlayer]) {
+            int mineToPickup = pickupDistance(s, ourPlayer), theirsToPickup = pickupDistance(s, other);
+            if (mineToPickup >= 0)
+                value += (theirsToPickup < 0 ? 40 : 5 * (theirsToPickup - mineToPickup)) + 12;
+        }
         if (mine <= 12 && theirs <= 12) {
             EndgameSolver.Result endgame = EndgameSolver.analyze(s, ourPlayer, 12, 1024, deadline);
             // Only completed exact searches affect play; a capped DFS remains an estimate, not a proof.
             if (endgame != null && endgame.exact) value += 20 * endgame.differential();
         }
         return value;
+    }
+
+    /** Shortest currently traversable route to the center pickup; unknown cells are not involved in Sim states. */
+    private static int pickupDistance(Sim.State s, int player) {
+        int start = s.pos[player][0] * s.size + s.pos[player][1];
+        int[] distance = new int[s.size * s.size], queue = new int[s.size * s.size];
+        java.util.Arrays.fill(distance, -1); distance[start] = 0;
+        int head = 0, tail = 0; queue[tail++] = start;
+        int target = Sim.CENTER * s.size + Sim.CENTER;
+        while (head < tail) {
+            int cell = queue[head++];
+            if (cell == target) return distance[cell];
+            int r = cell / s.size, c = cell % s.size;
+            for (String direction : BoardState.DIRECTIONS) {
+                int[] d = BoardState.delta(direction); int nr = r + d[0], nc = c + d[1];
+                if (!s.inBounds(nr, nc) || s.blocked(nr, nc)
+                        || (nr == s.pos[otherPlayer(player)][0] && nc == s.pos[otherPlayer(player)][1])) continue;
+                int next = nr * s.size + nc;
+                if (distance[next] >= 0) continue;
+                distance[next] = distance[cell] + 1; queue[tail++] = next;
+            }
+        }
+        return -1;
+    }
+
+    private static int otherPlayer(int player) { return 1 - player; }
+
+    static int evaluateForTest(Sim.State state, int player) {
+        return evaluate(state, player, Long.MAX_VALUE);
     }
 
     private static int reachable(Sim.State s, int player) {

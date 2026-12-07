@@ -29,11 +29,13 @@ public final class AgentWarsTests {
         testPickupRules();
         testBombRules();
         testBombTactics();
+        testPickupEvaluation();
         testNoMoveAndFog();
         testBeliefTracking();
         testEndgameSolver();
         testProtocolAction();
         testAgentDecisions();
+        testMixedPolicy();
         testViewerPayloadContract();
         System.out.println("Unit/scenario checks passed: " + checks);
         runSelfPlay(games);
@@ -371,6 +373,66 @@ public final class AgentWarsTests {
         memory.update(visible);
         eq(1, memory.positions().size(), "visible opponent collapses belief");
         eq(new int[] {6, 6}, memory.positions().get(0), "visible opponent exact coordinate");
+
+        StartInfo broadStart = new StartInfo("broad", "", "A", 9, new int[] {4, 4}, new int[] {8, 8}, List.of(), 1500, 3);
+        AgentStrategy.MatchMemory broad = new AgentStrategy.MatchMemory(broadStart);
+        for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) broad.belief[r][c] = true;
+        List<int[]> scenarios = broad.scenarioPositions(new int[] {4, 4}, new BoardState(broadStart));
+        eq(12, scenarios.size(), "belief scenario count stays bounded");
+        check(scenarios.stream().anyMatch(p -> p[0] == 4 && p[1] == 3), "belief sample keeps a near-threat position");
+        check(scenarios.stream().anyMatch(p -> p[0] == 0 && p[1] == 0), "belief sample spans distant board regions");
+
+        StartInfo movementStart = new StartInfo("movement", "", "A", 9, new int[] {4, 4}, new int[] {4, 5}, List.of(), 1500, 3);
+        AgentStrategy.MatchMemory movement = new AgentStrategy.MatchMemory(movementStart);
+        BoardState movementBoard = new BoardState(movementStart);
+        movementBoard.syncTurn(new int[] {4, 4}, new int[] {4, 5}, List.of(), null);
+        movement.update(new TurnState(1, new int[] {4, 4}, new int[] {4, 5}, List.of(), false, false,
+            null, 0, 0, movementBoard.copy()));
+        int[][] ours = {{4, 4}, {3, 4}, {2, 4}};
+        int[][] opponents = {{3, 5}, {2, 5}, {1, 5}};
+        for (int i = 0; i < ours.length; i++) {
+            movementBoard.syncTurn(ours[i], opponents[i], List.of(), null);
+            movement.update(new TurnState(i + 2, ours[i], opponents[i], List.of(), false, false,
+                null, 0, 0, movementBoard.copy()));
+        }
+        check(movement.replyProbability("N", List.of("N", "S"))
+                > movement.replyProbability("S", List.of("N", "S")),
+            "observed opponent movement modestly informs response model");
+    }
+
+    private static void testMixedPolicy() {
+        double[][] rps = {{0, -1, 1}, {1, 0, -1}, {-1, 1, 0}};
+        double[] equilibrium = AgentStrategy.solveZeroSum(rps, 2000);
+        for (double probability : equilibrium)
+            check(Math.abs(probability - 1.0 / 3.0) < 0.08, "regret matching approaches uniform rock-paper-scissors equilibrium");
+        double[] dominant = AgentStrategy.solveZeroSum(new double[][] {{1, 1}, {0, 0}}, 400);
+        check(dominant[0] > 0.9, "regret matching selects a strictly dominant row");
+        double[] learned = AgentStrategy.blendEmpiricalBestResponse(new double[] {0.5, 0.5},
+            new double[][] {{10, -10}, {0, 0}}, new double[] {1, 0}, 0.2);
+        check(learned[0] > learned[1] && Math.abs(learned[0] + learned[1] - 1.0) < 1e-9,
+            "opponent tendency adds a bounded best-response mixture");
+        java.util.Map<String, Integer> scores = new java.util.LinkedHashMap<>();
+        scores.put("N", 100); scores.put("E", 100); scores.put("S", 100);
+        java.util.Set<String> outcomes = new java.util.HashSet<>();
+        for (int seed = 0; seed < 64; seed++) outcomes.add(AgentStrategy.mixedNearBest(scores, Action.move("N"), seed).direction);
+        check(outcomes.size() > 1, "near-equal robust actions mix across independent match-turn seeds");
+        eq(AgentStrategy.mixedNearBest(scores, Action.move("N"), 17).direction,
+            AgentStrategy.mixedNearBest(scores, Action.move("N"), 17).direction,
+            "mixed move remains reproducible for identical match-turn seed");
+        scores.put("W", -1000);
+        check(!AgentStrategy.mixedNearBest(scores, Action.move("N"), 17).direction.equals("W"),
+            "mixed policy excludes clearly inferior action");
+    }
+
+    private static void testPickupEvaluation() {
+        Sim.State without = state(5, new int[] {4, 3}, new int[] {0, 0}, 3);
+        without.pickupAppeared = true;
+        Sim.State available = without.copy(); available.pickupAvailable = true;
+        int baseline = AgentStrategy.evaluateForTest(without, 0);
+        int pickup = AgentStrategy.evaluateForTest(available, 0);
+        eq(baseline + 27, pickup, "available pickup value reflects relative shortest-path race");
+        Sim.State held = without.copy(); held.hasBomb[0] = true;
+        eq(baseline + 40, AgentStrategy.evaluateForTest(held, 0), "held bomb has explicit tactical resource value");
     }
 
     private static void runSelfPlay(int games) {
@@ -378,22 +440,29 @@ public final class AgentWarsTests {
         Random maps = new Random(20261207L);
         int wins = 0, losses = 0, draws = 0, illegal = 0, timeouts = 0, unfinished = 0, totalTurns = 0;
         int bombPlacements = 0, bombKills = 0, bombSelfDeaths = 0, bombDraws = 0;
+        String[] policyNames = {"random", "mobility", "territory", "visible-chaser", "pickup-bomb"};
+        int[][] results = new int[policyNames.length][3];
         long exceptionsBefore = AgentStrategy.strategyExceptionCount();
         List<Long> times = new ArrayList<>();
         for (int game = 0; game < games; game++) {
-            boolean swapped = (game & 1) != 0;
-            int[] candidateStart = swapped ? new int[] {4, 5} : new int[] {4, 3};
-            int[] randomStart = swapped ? new int[] {4, 3} : new int[] {4, 5};
-            boolean[][] obstacles = symmetricObstacles(maps, candidateStart, randomStart);
+            boolean swappedSide = ((game / 2) & 1) != 0;
+            int candidatePlayer = game & 1;
+            int[] candidateStart = swappedSide ? new int[] {4, 5} : new int[] {4, 3};
+            int[] opponentStart = swappedSide ? new int[] {4, 3} : new int[] {4, 5};
+            boolean[][] obstacles = symmetricObstacles(maps, candidateStart, opponentStart);
             List<int[]> obstacleList = new ArrayList<>();
             for (int r = 0; r < 9; r++) for (int c = 0; c < 9; c++) if (obstacles[r][c]) obstacleList.add(new int[] {r, c});
+            String matchId = "selfplay-" + game;
+            int[] posA = candidatePlayer == 0 ? candidateStart : opponentStart;
+            int[] posB = candidatePlayer == 1 ? candidateStart : opponentStart;
             StartInfo[] starts = new StartInfo[2];
-            starts[0] = new StartInfo("selfplay", "", "A", 9, candidateStart, randomStart, obstacleList, 3000, 3);
-            starts[1] = new StartInfo("selfplay", "", "B", 9, randomStart, candidateStart, obstacleList, 3000, 3);
+            starts[0] = new StartInfo(matchId, "", "A", 9, posA, posB, obstacleList, 3000, 3);
+            starts[1] = new StartInfo(matchId, "", "B", 9, posB, posA, obstacleList, 3000, 3);
             BoardState[] memories = {new BoardState(starts[0]), new BoardState(starts[1])};
-            AgentStrategy.MatchMemory candidateMemory = new AgentStrategy.MatchMemory(starts[0]);
-            Sim.State state = new Sim.State(1, candidateStart, randomStart, obstacles, 3 + maps.nextInt(10));
+            AgentStrategy.MatchMemory candidateMemory = new AgentStrategy.MatchMemory(starts[candidatePlayer]);
+            Sim.State state = new Sim.State(1, posA, posB, obstacles, 3 + maps.nextInt(10));
             Random random = new Random(73000L + game);
+            int policy = game % policyNames.length;
             int completed = 0;
             int gameTurns = 0;
             while (state.winner == Sim.ONGOING && completed++ < 120) {
@@ -412,15 +481,14 @@ public final class AgentWarsTests {
                     memories[p].syncTurn(state.pos[p], visibleOpp, visibleTrails, placed);
                     TurnState observation = new TurnState(state.turn, state.pos[p].clone(), visibleOpp,
                         visibleTrails, state.pickupAvailable, state.hasBomb[p], placed, 0, 0, memories[p].copy());
-                    if (p == 0) {
+                    if (p == candidatePlayer) {
                         long startNs = System.nanoTime();
                         actions[p] = AgentStrategy.chooseAction(observation, candidateMemory);
                         long elapsed = System.nanoTime() - startNs;
                         times.add(elapsed);
                         if (elapsed >= DECISION_BUDGET_NS) timeouts++;
                     } else {
-                        List<String> legal = observation.board.legalMoves(observation.pos, observation.opp);
-                        actions[p] = Action.move(legal.get(random.nextInt(legal.size())));
+                        actions[p] = chooseLeagueAction(observation, policy, random);
                     }
                 }
                 try {
@@ -437,24 +505,96 @@ public final class AgentWarsTests {
                     gameTurns++;
                 } catch (IllegalArgumentException ex) {
                     illegal++;
-                    state.winner = 1;
+                    state.winner = 1 - candidatePlayer;
                 }
             }
-            int candidatePlayer = 0;
             totalTurns += gameTurns;
-            if (state.winner == Sim.ONGOING) { unfinished++; draws++; }
-            else if (state.winner == Sim.DRAW) draws++;
-            else if (state.winner == candidatePlayer) wins++;
-            else losses++;
+            if (state.winner == Sim.ONGOING) { unfinished++; draws++; results[policy][1]++; }
+            else if (state.winner == Sim.DRAW) { draws++; results[policy][1]++; }
+            else if (state.winner == candidatePlayer) { wins++; results[policy][0]++; }
+            else { losses++; results[policy][2]++; }
         }
         long[] sorted = times.stream().mapToLong(Long::longValue).sorted().toArray();
         long p50 = percentile(sorted, 0.50), p95 = percentile(sorted, 0.95), max = sorted.length == 0 ? 0 : sorted[sorted.length - 1];
         long exceptions = AgentStrategy.strategyExceptionCount() - exceptionsBefore;
-        System.out.println("Self-play candidate vs random: games=" + games + " W=" + wins + " D=" + draws
+        double[] overallCi = wilson(wins, games);
+        System.out.println("Self-play candidate vs opponent league: seed=20261207 games=" + games + " W=" + wins + " D=" + draws
             + " L=" + losses + " illegal=" + illegal + " strategy_exceptions=" + exceptions + " timeout=" + timeouts
             + " unfinished=" + unfinished + " avg_turns=" + ms(totalTurns * 1_000_000L / games)
             + " bombs=" + bombPlacements + " bomb_kills=" + bombKills + " bomb_self=" + bombSelfDeaths + " bomb_draws=" + bombDraws
-            + " decision_ms_p50=" + ms(p50) + " p95=" + ms(p95) + " max=" + ms(max));
+            + " decision_ms_p50=" + ms(p50) + " p95=" + ms(p95) + " max=" + ms(max)
+            + " win_rate_95ci=" + percent(overallCi[0]) + ".." + percent(overallCi[1]));
+        for (int i = 0; i < policyNames.length; i++) {
+            int count = results[i][0] + results[i][1] + results[i][2];
+            if (count > 0) {
+                double[] ci = wilson(results[i][0], count);
+                System.out.println("  vs " + policyNames[i] + ": games=" + count
+                    + " W=" + results[i][0] + " D=" + results[i][1] + " L=" + results[i][2]
+                    + " win_rate_95ci=" + percent(ci[0]) + ".." + percent(ci[1]));
+            }
+        }
+    }
+
+    private static Action chooseLeagueAction(TurnState state, int policy, Random random) {
+        List<String> legal = state.board.legalMoves(state.pos, state.opp);
+        if (legal.isEmpty()) throw new IllegalStateException("league policy called in terminal state");
+        if (policy == 0) return Action.move(legal.get(random.nextInt(legal.size())));
+        if (policy == 4 && state.hasBomb && state.opp != null) {
+            Action bomb = BombTactics.forcedKill(state, System.nanoTime() + 5_000_000L);
+            if (bomb != null) return bomb;
+        }
+        String best = legal.get(0); double bestScore = -Double.MAX_VALUE;
+        for (String direction : legal) {
+            int[] destination = BoardState.simulateMove(state.pos, direction);
+            int area = knownReachable(state, destination);
+            int mobility = 0;
+            for (String next : BoardState.DIRECTIONS) {
+                int[] d = BoardState.delta(next); int r = destination[0] + d[0], c = destination[1] + d[1];
+                if (!state.board.inBounds(r, c) && !state.board.isBlocked(r, c)) continue;
+                if (!state.board.isBlocked(r, c) && (r != state.pos[0] || c != state.pos[1])
+                        && (state.opp == null || r != state.opp[0] || c != state.opp[1])) mobility++;
+            }
+            double score;
+            if (policy == 1) score = 5.0 * mobility + area * 0.1;
+            else if (policy == 2) score = area + mobility * 0.2;
+            else if (policy == 3 && state.opp != null) {
+                int distance = Math.max(Math.abs(destination[0] - state.opp[0]), Math.abs(destination[1] - state.opp[1]));
+                score = area * 0.35 - distance * 12.0 + mobility;
+            } else if (policy == 4 && state.pickup && !state.hasBomb) {
+                int distance = Math.max(Math.abs(destination[0] - 4), Math.abs(destination[1] - 4));
+                score = area * 0.25 - distance * 8.0 + mobility;
+            } else score = area + mobility;
+            if (score > bestScore) { bestScore = score; best = direction; }
+        }
+        return Action.move(best);
+    }
+
+    private static int knownReachable(TurnState state, int[] start) {
+        boolean[][] seen = new boolean[9][9]; int[] queue = new int[81];
+        int head = 0, tail = 0; queue[tail++] = start[0] * 9 + start[1]; seen[start[0]][start[1]] = true;
+        while (head < tail) {
+            int cell = queue[head++], r = cell / 9, c = cell % 9;
+            for (String direction : BoardState.DIRECTIONS) {
+                int[] d = BoardState.delta(direction); int nr = r + d[0], nc = c + d[1];
+                if (!state.board.inBounds(nr, nc) || seen[nr][nc] || state.board.isBlocked(nr, nc)
+                        || (nr == state.pos[0] && nc == state.pos[1])
+                        || (state.opp != null && nr == state.opp[0] && nc == state.opp[1])) continue;
+                seen[nr][nc] = true; queue[tail++] = nr * 9 + nc;
+            }
+        }
+        return tail;
+    }
+
+    private static double[] wilson(int wins, int games) {
+        double z = 1.96, n = games, p = wins / n, z2 = z * z;
+        double denominator = 1.0 + z2 / n;
+        double center = (p + z2 / (2.0 * n)) / denominator;
+        double half = z * Math.sqrt(p * (1.0 - p) / n + z2 / (4.0 * n * n)) / denominator;
+        return new double[] {Math.max(0.0, center - half), Math.min(1.0, center + half)};
+    }
+
+    private static String percent(double value) {
+        return String.format(java.util.Locale.ROOT, "%.1f%%", value * 100.0);
     }
 
     private static boolean[][] symmetricObstacles(Random rng, int[] a, int[] b) {

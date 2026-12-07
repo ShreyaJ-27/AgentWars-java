@@ -24,7 +24,7 @@ $env:VIEWER_PORT = '3000'
 .\scripts\run-tests.ps1 -SelfPlayGames 100
 ```
 
-`AgentWarsTests` exercises the simulator, action protocol, fogged observations, strategy and viewer payload. Self-play is against a random legal baseline; it is not a tournament-team benchmark. Actual hosted match IDs/outcomes and verification limits are recorded in `docs/TEST_RESULTS.md`.
+`AgentWarsTests` exercises the simulator, protocol, fogged observations, strategy and viewer payload, then runs self-play against random, mobility, territory, visible-chaser, and pickup/bomb baselines. These scripted opponents are not tournament-team benchmarks.
 
 ## Diagnostics
 
