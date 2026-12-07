@@ -109,6 +109,7 @@ public final class AgentStrategy {
     public static final class Decision {
         public final Action action;
         public final java.util.Map<String, Integer> candidateScores;
+        public final java.util.Map<String, java.util.Map<String, Object>> candidateAnalysis;
         public final int completedDepth;
         public final int beliefCount;
         public final double beliefConfidence;
@@ -116,10 +117,15 @@ public final class AgentStrategy {
         public final String reason;
         public final double elapsedMs;
 
-        Decision(Action action, java.util.Map<String, Integer> scores, int depth, int beliefCount,
+        Decision(Action action, java.util.Map<String, Integer> scores,
+                java.util.Map<String, java.util.Map<String, Object>> analysis, int depth, int beliefCount,
                 double beliefConfidence, boolean fallback, String reason, long elapsedNanos) {
             this.action = action;
             this.candidateScores = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(scores));
+            java.util.Map<String, java.util.Map<String, Object>> copied = new java.util.LinkedHashMap<>();
+            analysis.forEach((key, value) -> copied.put(key,
+                java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(value))));
+            this.candidateAnalysis = java.util.Collections.unmodifiableMap(copied);
             this.completedDepth = depth;
             this.beliefCount = beliefCount;
             this.beliefConfidence = beliefConfidence;
@@ -161,15 +167,15 @@ public final class AgentStrategy {
             if (!shallow.complete) return makeDecision(fallback, java.util.Map.of(), 0, memory,
                 true, "deadline_before_depth_1", startNs);
             Action best = shallow.action;
-            if (System.nanoTime() >= softDeadline) return makeDecision(best, shallow.scores, 1, memory,
+            if (System.nanoTime() >= softDeadline) return makeDecision(best, shallow.scores, shallow.analysis, 1, memory,
                 false, "maximin_depth_1", startNs);
 
             // Deepen by one complete simultaneous action pair. An interrupted iteration is discarded.
             long deepDeadline = Math.min(softDeadline, System.nanoTime() + 50_000_000L);
             SearchPass deeper = search(state, hypotheses, legal, deepDeadline, true, riskWeight, tieSeed);
             return deeper.complete
-                ? makeDecision(deeper.action, deeper.scores, 2, memory, false, "maximin_depth_2", startNs)
-                : makeDecision(best, shallow.scores, 1, memory, false, "last_completed_depth_1", startNs);
+                ? makeDecision(deeper.action, deeper.scores, deeper.analysis, 2, memory, false, "maximin_depth_2", startNs)
+                : makeDecision(best, shallow.scores, shallow.analysis, 1, memory, false, "last_completed_depth_1", startNs);
         } catch (RuntimeException ex) {
             synchronized (AgentStrategy.class) { strategyExceptions++; }
             System.err.println("[Agent] Search error; using legal fallback (" + ex.getClass().getSimpleName() + ")");
@@ -180,7 +186,13 @@ public final class AgentStrategy {
 
     private static Decision makeDecision(Action action, java.util.Map<String, Integer> scores, int depth,
             MatchMemory memory, boolean fallback, String reason, long startNs) {
-        return new Decision(action, scores, depth, memory == null ? 0 : memory.positions().size(),
+        return makeDecision(action, scores, java.util.Map.of(), depth, memory, fallback, reason, startNs);
+    }
+
+    private static Decision makeDecision(Action action, java.util.Map<String, Integer> scores,
+            java.util.Map<String, java.util.Map<String, Object>> analysis, int depth, MatchMemory memory,
+            boolean fallback, String reason, long startNs) {
+        return new Decision(action, scores, analysis, depth, memory == null ? 0 : memory.positions().size(),
             memory == null ? 0.0 : memory.confidence(), fallback, reason, System.nanoTime() - startNs);
     }
 
@@ -188,8 +200,10 @@ public final class AgentStrategy {
         final Action action;
         final boolean complete;
         final java.util.Map<String, Integer> scores;
-        SearchPass(Action action, boolean complete, java.util.Map<String, Integer> scores) {
-            this.action = action; this.complete = complete; this.scores = scores;
+        final java.util.Map<String, java.util.Map<String, Object>> analysis;
+        SearchPass(Action action, boolean complete, java.util.Map<String, Integer> scores,
+                java.util.Map<String, java.util.Map<String, Object>> analysis) {
+            this.action = action; this.complete = complete; this.scores = scores; this.analysis = analysis;
         }
     }
 
@@ -198,13 +212,17 @@ public final class AgentStrategy {
         Action bestAction = legal.isEmpty() ? null : Action.move(legal.get(0));
         int bestValue = Integer.MIN_VALUE;
         java.util.Map<String, Integer> scores = new java.util.LinkedHashMap<>();
+        java.util.Map<String, java.util.Map<String, Object>> analysis = new java.util.LinkedHashMap<>();
         List<String> ordered = new ArrayList<>(legal);
         ordered.sort((a, b) -> Long.compareUnsigned(tieRank(tieSeed, a), tieRank(tieSeed, b)));
         for (String direction : ordered) {
-            if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false, scores);
+            if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false, scores, analysis);
             int worst = Integer.MAX_VALUE;
             long total = 0;
             int samples = 0;
+            int adverseResponses = 0;
+            long ourSpaceTotal = 0, opponentSpaceTotal = 0, ourMobilityTotal = 0;
+            long opponentMobilityTotal = 0, territoryTotal = 0;
             for (int[] opponent : hypotheses) {
                 if (opponent[0] == observation.pos[0] && opponent[1] == observation.pos[1]) continue;
                 for (Sim.State root : simulationStates(observation, opponent)) {
@@ -215,7 +233,7 @@ public final class AgentStrategy {
                         continue;
                     }
                     for (String reply : replies) {
-                        if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false, scores);
+                        if (System.nanoTime() >= deadline) return new SearchPass(bestAction, false, scores, analysis);
                         Sim.Step step;
                         try {
                             step = Sim.resolveTurn(root, Action.move(direction), Action.move(reply));
@@ -225,7 +243,7 @@ public final class AgentStrategy {
                         int value;
                         if (deepen && step.state.winner == Sim.ONGOING) {
                             Continuation continuation = continuation(step.state, 0, deadline);
-                            if (!continuation.complete) return new SearchPass(bestAction, false, scores);
+                            if (!continuation.complete) return new SearchPass(bestAction, false, scores, analysis);
                             value = continuation.value;
                         } else {
                             value = evaluate(step.state, 0, deadline);
@@ -233,6 +251,12 @@ public final class AgentStrategy {
                         worst = Math.min(worst, value);
                         total += value;
                         samples++;
+                        if (value < 0) adverseResponses++;
+                        ourSpaceTotal += reachable(step.state, 0);
+                        opponentSpaceTotal += reachable(step.state, 1);
+                        ourMobilityTotal += step.state.legalMoves(0).size();
+                        opponentMobilityTotal += step.state.legalMoves(1).size();
+                        territoryTotal += territory(step.state, 0);
                     }
                 }
             }
@@ -240,9 +264,23 @@ public final class AgentStrategy {
             int mean = (int) (total / samples);
             int robust = (int) (riskWeight * worst + (1.0 - riskWeight) * mean);
             scores.put(direction, robust);
+            java.util.Map<String, Object> metrics = new java.util.LinkedHashMap<>();
+            metrics.put("maximinScore", robust);
+            metrics.put("worstResponseScore", worst);
+            metrics.put("meanResponseScore", mean);
+            metrics.put("responseCount", samples);
+            metrics.put("adverseResponseCount", adverseResponses);
+            if (samples > 0) {
+                metrics.put("ourReachableSpace", (double) ourSpaceTotal / samples);
+                metrics.put("opponentReachableSpace", (double) opponentSpaceTotal / samples);
+                metrics.put("ourImmediateMobility", (double) ourMobilityTotal / samples);
+                metrics.put("opponentImmediateMobility", (double) opponentMobilityTotal / samples);
+                metrics.put("voronoiTerritoryDifference", (double) territoryTotal / samples);
+            }
+            analysis.put(direction, metrics);
             if (robust > bestValue) { bestValue = robust; bestAction = Action.move(direction); }
         }
-        return new SearchPass(bestAction, true, scores);
+        return new SearchPass(bestAction, true, scores, analysis);
     }
 
     private static long tieRank(long seed, String direction) {

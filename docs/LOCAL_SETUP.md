@@ -1,11 +1,10 @@
-# Local setup
+# Local practice setup
 
 ## Prerequisites
 
-- Windows PowerShell.
-- JDK 17 or later with both `java` and `javac` on `PATH`.
-- The repository's existing `.env` containing `TEAM_TOKEN` and the intended endpoint configuration.
-- A running AgentWars practice/mock server for a live match. No server is bundled in this repository.
+- Windows PowerShell and JDK 17 or later (`java` and `javac` on `PATH`).
+- The existing repository `.env` with `TEAM_TOKEN`. The value is not printed or modified.
+- Network access to the deployed AgentWars service. No separate mock-server executable is included or required for the supplied hosted service.
 
 ## Build and local checks
 
@@ -17,26 +16,25 @@ From the repository root:
 .\scripts\run-local.ps1 -ValidateOnly
 ```
 
-The test command runs the basic strategy checks, deterministic simulator/protocol scenarios, then fogged candidate-versus-random self-play. It does not need `.env` or a server. `-ValidateOnly` checks `.env` and compiles without attempting a server connection.
+The test command runs compilation, focused self-tests, simulator/protocol/viewer scenarios and fogged candidate-versus-random self-play. It does not need `.env` or a server. `-ValidateOnly` checks `.env` and compiles without connecting.
 
-## Start the agent
+## Start a hosted practice match
 
-From the repository root, after the mock/practice endpoint is running:
+Set the server root and practice mode in the current PowerShell session, preserving `.env` and letting Java load its existing token:
 
 ```powershell
+$env:SERVER_URL = 'https://agentwars.in'
+$env:MODE = 'practice'
+$env:VIEWER_PORT = '3000'
 .\scripts\run-local.ps1
 ```
 
-The launcher validates the required variable name/presence without displaying its value, compiles, and starts the official WebSocket client. Java also supports a direct launch after compilation:
+The starter normalizes the HTTPS root to `wss://agentwars.in/ws/agent`. It compiles, joins the practice lobby and plays the assigned match. Do not run `javac` alone when you expect a server match; that only compiles.
 
-```powershell
-java -cp out Play
-```
+Open the local in-process viewer at `http://127.0.0.1:3000/` while the agent runs. If the port is occupied, use the fallback port printed at startup. The viewer replays actual protocol observations/actions at its spectate pace and shows the fog-limited board. The viewer remains available after `lobby_done` until you press Ctrl+C in the agent terminal. Its in-memory replay is lost when stopped; JSONL logs remain under `logs/`.
 
-The agent reads `.env` itself when started from the repository root. If using a different working directory, run the PowerShell launcher so it resolves and changes to the repository root first.
+## Logs and stop/restart
 
-The starter client prints connection, lobby, match, and result status to the console. `Play` writes secret-free JSONL diagnostics to `logs/agent-<timestamp>.jsonl`; the startup message reports the path. If `VIEWER_PORT` is nonzero, the README documents the viewer at `http://127.0.0.1:3000/`; if that port is busy, the viewer chooses the next available port. The exact fallback port is printed by the viewer startup.
+The console prints every decision with candidate scores, response estimates, territory, mobility, depth, time, fallback status, and chosen action. Secret-free structured logs are written to `logs/agent-<timestamp>.jsonl`; the directory is Git-ignored. To stop the viewer/process, press Ctrl+C. Set the same three process variables and run the launcher again for another practice lobby session.
 
-## Server-dependent actions
-
-The repository does not contain a mock-server process or its command. Use the server command and endpoint supplied with the mock-server package; do not assume a command or change `SERVER_URL` to an unverified address. Once it is available, start that server first, then launch the agent. A successful local self-play run is not a WebSocket integration test.
+The web board only includes opponent coordinates actually visible under the 5x5 observation. `opp=hidden` is reflected as fog; the final server board can be revealed after the match.

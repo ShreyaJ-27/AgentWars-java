@@ -2,30 +2,31 @@
 
 ## JDK or compilation errors
 
-- Run `java -version` and `javac -version`; install JDK 17 or later if either is missing or older.
+- Run `java -version` and `javac -version`; JDK 17 or newer is required.
 - From the repository root run `.\scripts\build.ps1`.
-- Confirm the official `client/` files remain present; do not patch them to fix strategy errors.
 
 ## Missing configuration
 
-- Run `Test-Path .env` and the key-presence check in `MANUAL_TESTING.md`.
-- `TEAM_TOKEN` is required. The launcher names a missing key but never prints its value.
-- Process environment variables override `.env`; a blank process variable does not replace a nonblank file value.
+- Use `Test-Path .env` and the key-presence check in `docs/MANUAL_TESTING.md`.
+- `TEAM_TOKEN` is required. The launcher reports only its variable name if missing; it never prints the value.
+- Process environment variables override `.env`.
 
-## Cannot connect
+## Cannot connect or the client sits in the lobby
 
-- The Java starter defaults to `ws://localhost:8080/ws/agent` unless configured otherwise.
-- Confirm the mock server is running and use the endpoint provided with that server. This repository has no server startup procedure.
-- A rejected token is a server authentication/configuration issue; do not put the token in bug reports.
+- For the supplied hosted service, set `$env:SERVER_URL = 'https://agentwars.in'` and `$env:MODE = 'practice'` before `.\scripts\run-local.ps1`.
+- The client prints the normalized WebSocket path `wss://agentwars.in/ws/agent` without token details.
+- Confirm network access and inspect nonsecret server error code/messages. Do not paste or screenshot `.env`.
+- The server assigns the practice opponent after `lobby_join`; there is no local mock-server command in this repository.
 
-## Viewer unavailable
+## Viewer unavailable or blank
 
-- The viewer defaults to port 3000 and automatically tries higher ports if occupied. Use the port announced by the client.
-- Set `VIEWER_PORT=0` to disable the viewer.
+- Open the exact viewer URL printed at startup; if 3000 is busy it may use a higher port.
+- The local viewer is hosted by the agent process and remains alive after `lobby_done` until Ctrl+C. If it is stopped, relaunch the agent.
+- Refresh after a new launch so the page reconnects to the new process's `/state` and `/events`.
+- During play, hidden opponent positions are intentionally omitted outside the 5x5 vision window.
 
-## Match/action issues
+## Match or action problems
 
-- Server errors include a code/message on the client console. Record those and the turn number, excluding credentials.
-- `AgentStrategy` retains a legal fallback if its bounded search is interrupted or encounters a runtime exception.
-- If the callback is invoked with no legal move, the official rules say the server should have ended the match; there is no pass action in the starter protocol.
-- Run `.\scripts\run-tests.ps1 -SelfPlayGames 100` for local deterministic regression and self-play.
+- Console decision lines and `logs/agent-<timestamp>.jsonl` show observations, legal candidates, scores, depth, timing, fallback status, chosen action and outcome.
+- `AgentStrategy` keeps a legal fallback before bounded search; if optional search aborts it returns the last completed depth.
+- Run `.\scripts\run-tests.ps1 -SelfPlayGames 100` for simulator, protocol, viewer-payload and self-play checks.

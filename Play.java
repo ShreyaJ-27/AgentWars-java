@@ -77,7 +77,8 @@ public final class Play {
                             + java.util.Arrays.toString(state.pos) + " opponent="
                             + (state.opp == null ? "hidden" : java.util.Arrays.toString(state.opp))
                             + " legal=" + state.board.legalMoves(state.pos, state.opp)
-                            + " scores=" + decision.candidateScores + " depth=" + decision.completedDepth
+                            + " scores=" + decision.candidateScores + " analysis=" + decision.candidateAnalysis
+                            + " depth=" + decision.completedDepth
                             + " elapsedMs=" + String.format(java.util.Locale.ROOT, "%.3f", decision.elapsedMs)
                             + " fallback=" + decision.fallback + " reason=" + decision.reason
                             + " selected=" + action);

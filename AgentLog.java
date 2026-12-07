@@ -62,6 +62,7 @@ public final class AgentLog {
         }
         if (decision != null) {
             line.put("candidateScores", decision.candidateScores);
+            line.put("candidateAnalysis", decision.candidateAnalysis);
             line.put("completedDepth", decision.completedDepth);
             line.put("beliefCount", decision.beliefCount);
             line.put("beliefConfidence", decision.beliefConfidence);

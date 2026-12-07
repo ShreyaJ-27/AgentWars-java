@@ -287,7 +287,8 @@ public final class AgentWarsTests {
         Action interrupted = AgentStrategy.chooseAction(state, new AgentStrategy.MatchMemory(start), 0L);
         eq(board.legalMoves(state.pos, state.opp).get(0), interrupted.direction, "search interruption preserves legal fallback");
         AgentStrategy.Decision decision = AgentStrategy.chooseDecision(state, new AgentStrategy.MatchMemory(start));
-        check(decision.completedDepth >= 1 && !decision.candidateScores.isEmpty(), "search exposes completed candidate scores");
+        check(decision.completedDepth >= 1 && !decision.candidateScores.isEmpty()
+                && !decision.candidateAnalysis.isEmpty(), "search exposes completed candidate analysis");
         eq(decision.action.direction, AgentStrategy.chooseDecision(state, new AgentStrategy.MatchMemory(start)).action.direction,
             "same match and observation retain deterministic tie break");
 

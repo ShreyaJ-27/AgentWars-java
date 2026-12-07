@@ -1,49 +1,41 @@
-# AgentWars Java Starter
+# AgentWars Java Agent
 
-Zero-dependency Java 17+/21 LTS starter kit for **AgentWars** (Isolation Arena).
+Zero-dependency AgentWars Isolation Arena client and state-aware Java agent. Requires JDK 17+; this workspace was compiled with JDK 26.
 
-> **Important:** **DO NOT modify `client/`**. Implement your agent strategy in [`Play.java`](Play.java).
+## Start a practice match against the hosted service (Windows PowerShell)
 
-## Requirements
-- **Java 17 or 21 LTS** (no Maven, no Gradle, 100% Java standard library).
+From the repository root:
 
-## Available Commands
-
-```bash
-# 1. Compile
-javac -d out Play.java client/*.java
-
-# 2. Run your agent (TEAM_TOKEN is required)
-TEAM_TOKEN=<your-team-token> java -cp out Play
-
-# 3. Run against a specific server URL
-TEAM_TOKEN=<your-team-token> SERVER_URL=ws://<host>:8080/ws/agent java -cp out Play
-
-# 4. Profile agent-only setupMatch / onTurn / onMatchEnd CPU & memory cost
-TEAM_TOKEN=<your-team-token> java -cp out client.Profile
+```powershell
+$env:SERVER_URL = 'https://agentwars.in'
+$env:MODE = 'practice'
+$env:VIEWER_PORT = '3000'
+.\scripts\run-local.ps1
 ```
 
-## Configuration (Environment Variables)
-| Variable | Default | Description |
-|---|---|---|
-| `TEAM_TOKEN` | *(required)* | Secret team slot token (`Slot A` or `Slot B`). Client exits with an error if missing. |
-| `SERVER_URL` | `ws://localhost:8080/ws/agent` | AgentWars WebSocket endpoint |
-| `TEAM_NAME` | `JavaStarter` | Optional local display name |
-| `VIEWER_PORT` | `3000` | Localhost viewer port (`3000`, falls back to `3001, 3002...` if busy; `0` disables) |
+`Play` loads `TEAM_TOKEN` from the existing `.env`; do not print or commit that file. The official client normalizes the HTTPS root to `wss://agentwars.in/ws/agent`. Open the local replay/viewer at `http://127.0.0.1:3000/` (or the fallback URL printed if the port is taken). The viewer shows only fog-legitimate turn observations and the post-match final board when revealed.
 
-## Localhost Live Viewer
-When `VIEWER_PORT` is non-zero, `LocalViewer` starts an offline HTTP + SSE viewer at `http://127.0.0.1:3000/` (or the next free port) showing:
-- 9x9 arena grid with bright 5x5 fog-of-war vision box and dimmed memory cells
-- Obstacles, trails, bomb pickup, placed bomb countdown, and agents
-- Turn scrubber, match HUD, and live event log
+**Compiling alone does not start a server or a match.** The raw default `SERVER_URL` is `ws://localhost:8080/ws/agent`; set the process variable above when using the supplied hosted practice server. The existing environment file is preserved, and explicit process variables take precedence over it.
 
-## Project Structure
-- `Play.java` — **Your agent code** (`setupMatch`, `onTurn`, `onMatchEnd`)
-- `client/` — **DO NOT modify**:
-  - `Json.java` — Zero-dependency JSON parser/serializer
-  - `Action.java` — `Action.move(direction)` and `Action.placeBomb(countdown)`
-  - `StartInfo.java`, `TurnState.java`, `EndInfo.java` — Protocol data types
-  - `BoardState.java` — 9x9 fog-of-war memory & move legality helpers
-  - `LocalViewer.java` & `viewer.html` — Offline localhost viewer (`HttpServer` + SSE)
-  - `Profile.java` — Agent-only CPU & memory profiler (`client.Profile`)
-  - `AgentClient.java` — `java.net.http.WebSocket` client with auto-reconnect and unified `lobby_join`
+## Build and tests
+
+```powershell
+.\scripts\build.ps1
+.\scripts\run-tests.ps1 -SelfPlayGames 100
+```
+
+`AgentWarsTests` exercises the simulator, action protocol, fogged observations, strategy and viewer payload. Self-play is against a random legal baseline; it is not a tournament-team benchmark. Actual hosted match IDs/outcomes and verification limits are recorded in `docs/TEST_RESULTS.md`.
+
+## Diagnostics
+
+Each callback prints the actual legal moves, candidate maximin score and response/territory/mobility analysis, search depth, elapsed time, fallback status and action to the terminal. JSONL session diagnostics are written to ignored `logs/agent-<timestamp>.jsonl`. Secrets are not logged.
+
+## Strategy source
+
+- `Play.java` — official callbacks, configuration loader, integration and legal baseline.
+- `AgentStrategy.java` — belief-aware, simultaneous response search and match-specific tie ordering.
+- `Sim.java`, `BombTactics.java`, `EndgameSolver.java` — simulator and tactical/endgame modules.
+- `AgentWarsTests.java` — zero-dependency scenario, protocol, viewer and self-play harness.
+- `client/` — official starter SDK and existing local viewer. Latest upstream integration fixes are included; only the real action-event addition in `LocalViewer` is local to this agent work.
+
+See `docs/LOCAL_SETUP.md`, `docs/MANUAL_TESTING.md`, and `docs/TROUBLESHOOTING.md` for the complete workflow.

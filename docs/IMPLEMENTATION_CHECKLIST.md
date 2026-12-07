@@ -1,25 +1,22 @@
 # Implementation checklist
 
-Status reflects code and tests in this repository. “Implemented” does not imply authoritative server replay validation.
-
-| Planned feature | Status | Evidence / limit |
+| Feature | Status | Evidence / limit |
 |---|---|---|
-| Actual starter API, directions, callbacks, config audit | Implemented | `docs/STARTER_AUDIT.md`; source contracts inspected. |
-| `.env` loading and process-environment precedence | Implemented | `Play.loadConfig`; `run-local.ps1 -ValidateOnly`; values withheld. |
-| Legal fallback before optional work | Implemented | `AgentStrategy.chooseAction`; forced zero-budget fallback scenario. |
-| Board movement and legality | Implemented | Uses official `BoardState` helpers and `Sim.State.legalMoves`; edge/blocker tests. |
-| Rules simulator | Implemented locally | `Sim.java`; deterministic collision, trail, pickup, bomb, blast, and terminal tests. Server replay comparison remains pending. |
-| Flood-fill and immediate mobility | Implemented | Baseline uses known and optimistic reach separately. |
-| Voronoi territory | Implemented | Simultaneous BFS, equal-distance cells neutral; tie test. |
-| Simultaneous-response search | Implemented, bounded | Maximin responses over up to 12 belief scenarios; depths 1 and 2. |
-| Iterative deepening and budget handling | Implemented, bounded | Uses `System.nanoTime`, `turnTimeoutMs`, a 50 ms second-depth cap, and last completed-depth result. |
-| Fog belief | Implemented, approximate | Expands positions, filters visible-empty/blocked cells, and tracks confidence. No per-cell last-seen timestamp or server hidden state is used. |
-| Bomb defense | Implemented, approximate | Searches possible hidden countdowns 2–5 in response branches. No server replay confirmation. |
-| Offensive bomb planning | Implemented, highly selective | Requires two known escape first moves and no opponent escape through optimistic unknown terrain. Route assumptions need server-game validation. |
-| Endgame survival | Implemented for small separated regions | Longest simple path DFS up to 12 cells; node/deadline-capped results are never scored as exact. |
-| Protocol-level local fixture | Implemented | Parses a turn using `TurnState.fromProtocol` and round-trips `Action.toProtocolMap` with `client.Json`. |
-| Fogged local self-play | Implemented | 100 candidate-versus-random games, side-swapped starts and deterministic seeds. No claims of statistical significance. |
-| Diagnostics | Implemented | Secret-free JSONL under ignored `logs/`, plus starter console status. |
-| Multiple baseline/self-play tournament | Incomplete | Current batch compares candidate against random only; prior stable, flood-fill, and diverse opponents are not included. |
-| Authoritative mock-server games and replay verification | Pending external server | No mock-server process, command, endpoint, or replay data is in the repository yet. |
-| Standard-input/standard-output agent mode | Not applicable to starter | Official entry point is the starter WebSocket client; local protocol fixture tests the real serializer/parser instead. |
+| Official starter API, callback and config audit | Implemented | `docs/STARTER_AUDIT.md`; latest fork source fetched and merged. |
+| `.env` loading and process-environment precedence | Implemented | `Play.loadConfig`; `.env` preserved, ignored, untracked. |
+| Exact action serializer, official legal movement, turn fallback | Implemented | Starter `Action` and `BoardState`; protocol fixture tests; `AgentClient` fallback. |
+| Flood-fill, mobility, Voronoi and dead-end-sensitive scoring | Implemented | Current observation drives response-state metrics; 103 scenario checks. |
+| Rules simulator | Implemented with scenario coverage | Movement, simultaneous collision, trails, pickup, bombs/blasts, terminal rules. No independent official replay comparison. |
+| Simultaneous opponent-response search and deadline fallback | Implemented, bounded | Maximin, iterative depth 1/2, `System.nanoTime`, legal fallback. |
+| Fog belief handling | Implemented, approximate | Only observation and known board memory; hidden opponent position is not read from server state. |
+| Bomb tactics | Implemented, conservative | Selective forced-kill check with safe owner exits; few uses in self-play and a live loss while holding a bomb remain evidence for more tuning. |
+| Endgame solver | Implemented for small separated regions | Exact longest-path result only when complete; capped DFS remains an estimate. |
+| State-dependent match tie-breaking | Implemented | Fixed match ID + turn hash affects only score ties; identical observations remain reproducible. |
+| Decision diagnostics | Implemented | Secret-free JSONL under `logs/` and console candidate metrics. |
+| Existing viewer rendering and action feed | Implemented and browser-checked | Latest fork payload uses renderer's `knownTrails`; 81 cells, fog, metadata, replay position and 20+ action events checked in real replay. |
+| Local protocol/simulator tests | Implemented and passed | 8 Play self-tests; 103 scenario/protocol/viewer checks; `AgentWarsTests`. |
+| Self-play comparison | Executed vs random | Latest 100 games: 87W/6D/7L on final code, zero illegal actions/errors/timeouts; earlier 200-game run was 174W/7D/19L. Not tournament-team evidence. |
+| Hosted WebSocket practice matches | Executed | Four latest matches: IDs/results in `docs/TEST_RESULTS.md`; 3W/1L across four matches, including a 25-turn loss and a final-code 19-turn win. |
+| Tournament REST entry | Not exercised | Competition runs through the WebSocket SDK path in this agent. |
+| Authoritative replay cross-check | Pending | No server replay export/API was available to compare simulator states. |
+| Previous-stable/diverse opponent benchmark | Incomplete | Only random legal baseline is included in the current in-process harness. |
